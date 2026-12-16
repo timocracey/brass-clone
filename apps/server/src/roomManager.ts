@@ -130,6 +130,9 @@ function formatActionSummary(action: GameAction, playerName: string): string {
 }
 
 export function getDefaultPersistencePath(): string {
+  if (process.env.ROOMS_DATA_PATH && process.env.ROOMS_DATA_PATH.trim()) {
+    return path.resolve(process.env.ROOMS_DATA_PATH.trim());
+  }
   const thisDir = path.dirname(fileURLToPath(import.meta.url));
   return path.resolve(thisDir, '../data/rooms.json');
 }

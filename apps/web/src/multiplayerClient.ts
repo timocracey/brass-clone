@@ -64,11 +64,9 @@ export interface RoomJoinAckData {
 const SESSION_STORAGE_KEY = 'iron_and_canal_mp_session_v1';
 
 export function getServerUrl(): string {
-  const configured = import.meta.env.VITE_SERVER_URL;
-  if (typeof configured === 'string' && configured.trim().length > 0) {
-    return configured.trim();
-  }
-  return 'http://localhost:3001';
+  const configured = import.meta.env.VITE_SERVER_URL || 'http://localhost:3001';
+  const trimmed = configured.trim().replace(/\/+$/, '');
+  return trimmed.length > 0 ? trimmed : 'http://localhost:3001';
 }
 
 export function createMultiplayerSocket(url = getServerUrl()): Socket {

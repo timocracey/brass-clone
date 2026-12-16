@@ -46,7 +46,8 @@ export type AckResponse<T> =
   | ({ ok: true } & T)
   | { ok: false; error: string };
 
-const PORT = Number(process.env.PORT ?? 3001);
+const PORT = Number(process.env.PORT || 3001);
+const HOST = process.env.HOST || '0.0.0.0';
 const DEFAULT_ORIGINS = [
   'http://localhost:5173',
   'http://localhost:5174',
@@ -54,23 +55,27 @@ const DEFAULT_ORIGINS = [
   'http://127.0.0.1:5173',
   'http://127.0.0.1:5174',
 ];
-const allowedOrigins = new Set(
-  [
-    ...DEFAULT_ORIGINS,
-    ...(process.env.CLIENT_ORIGIN
-      ? process.env.CLIENT_ORIGIN.split(',').map((s) => s.trim())
-      : []),
-  ].filter(Boolean),
-);
+const configuredOrigins = process.env.CLIENT_ORIGIN
+  ? process.env.CLIENT_ORIGIN.split(',')
+      .map((s) => s.trim().replace(/\/+$/, ''))
+      .filter(Boolean)
+  : [];
+const allowAllOrigins = configuredOrigins.includes('*');
+const allowedOrigins = new Set([...DEFAULT_ORIGINS, ...configuredOrigins]);
+
+function isOriginAllowed(origin: string | undefined): boolean {
+  if (!origin) return true;
+  if (allowAllOrigins) return true;
+  return allowedOrigins.has(origin.replace(/\/+$/, ''));
+}
 
 const app = express();
 app.use(express.json());
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  if (origin && allowedOrigins.has(origin)) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-  } else {
-    res.setHeader('Access-Control-Allow-Origin', 'http://localhost:5173');
+  if (origin && isOriginAllowed(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', allowAllOrigins ? '*' : origin);
+    res.setHeader('Vary', 'Origin');
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -103,7 +108,7 @@ app.get('/api/rooms/:roomCode', (req, res) => {
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
   cors: {
-    origin: Array.from(allowedOrigins),
+    origin: allowAllOrigins ? '*' : Array.from(allowedOrigins),
     methods: ['GET', 'POST'],
   },
 });
@@ -328,8 +333,8 @@ io.on('connection', (socket) => {
   });
 });
 
-httpServer.listen(PORT, () => {
+httpServer.listen(PORT, HOST, () => {
   console.log(
-    `Iron & Canal server listening on http://localhost:${PORT} (engine v${ENGINE_VERSION})`,
+    `Iron & Canal server listening on http://${HOST}:${PORT} (engine v${ENGINE_VERSION})`,
   );
 });
