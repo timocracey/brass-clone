@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Socket } from 'socket.io-client';
 import {
   CITY_BY_ID,
   applyAction,
@@ -13,15 +14,32 @@ import {
   type GameAction,
   type GameState,
   type IndustryType,
+  type PublicGameState,
   type SellTarget,
 } from '@brass-clone/engine';
 import { BoardMap, type ActionMode } from './components/BoardMap';
 import { GameLog, type GameLogEntry } from './components/GameLog';
 import { MarketAndEraBar, type GameMode } from './components/MarketAndEraBar';
+import { MultiplayerLobby } from './components/MultiplayerLobby';
 import {
   PlayerDashboard,
   type BuildChoicePrompt,
 } from './components/PlayerDashboard';
+import {
+  clearSavedSession,
+  createMultiplayerSocket,
+  emitCreateRoom,
+  emitJoinRoom,
+  emitStartGame,
+  emitSubmitAction,
+  emitUndoTurn,
+  loadSavedSession,
+  publicStateToLegalActionState,
+  saveSession,
+  type MultiplayerSession,
+  type PersonalizedRoomUpdate,
+  type PublicRoomSummary,
+} from './multiplayerClient';
 import { formatActionSummary } from './uiUtils';
 
 interface TurnSnapshot {
@@ -33,7 +51,7 @@ const BOT_PLAYER_ID = 'player_2';
 const HOTSEAT_NAMES = ['Player 1', 'Player 2'];
 const SOLO_BOT_NAMES = ['Player 1', 'FoundryBot'];
 
-function createInitialLogs(mode: GameMode): GameLogEntry[] {
+function createInitialLogs(mode: 'HOTSEAT' | 'SOLO_BOT'): GameLogEntry[] {
   return [
     {
       id: 1,
@@ -69,6 +87,21 @@ export function App() {
   const [nextLogId, setNextLogId] = useState<number>(2);
   const [validationError, setValidationError] = useState<string | null>(null);
 
+  // Multiplayer Socket.IO state
+  const socketRef = useRef<Socket | null>(null);
+  const mpSessionRef = useRef<MultiplayerSession | null>(null);
+  const [mpConnected, setMpConnected] = useState(false);
+  const [mpBusy, setMpBusy] = useState(false);
+  const [mpError, setMpError] = useState<string | null>(null);
+  const [mpRoom, setMpRoom] = useState<PublicRoomSummary | null>(null);
+  const [mpPublicState, setMpPublicState] = useState<PublicGameState | null>(
+    null,
+  );
+  const [mpSession, setMpSession] = useState<MultiplayerSession | null>(null);
+  const [savedSession, setSavedSession] = useState<MultiplayerSession | null>(
+    () => loadSavedSession(),
+  );
+
   // Step-by-step action selection state
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [actionMode, setActionMode] = useState<ActionMode>(null);
@@ -88,23 +121,9 @@ export function App() {
     null,
   );
 
-  const activePlayerId = gameState.turnOrder[gameState.currentTurnIndex];
-  const isBotTurn =
-    gameMode === 'SOLO_BOT' &&
-    gameState.phase === 'ACTIVE' &&
-    activePlayerId === BOT_PLAYER_ID;
-  const isViewingActivePlayer =
-    viewingPlayerId === activePlayerId && !isBotTurn;
-
-  const publicState = useMemo(
-    () => sanitizeStateForPlayer(gameState, viewingPlayerId),
-    [gameState, viewingPlayerId],
-  );
-
-  const legalActions = useMemo(
-    () => getLegalActions(gameState, activePlayerId),
-    [gameState, activePlayerId],
-  );
+  useEffect(() => {
+    mpSessionRef.current = mpSession;
+  }, [mpSession]);
 
   const resetPendingInputs = () => {
     setSelectedCardId(null);
@@ -126,7 +145,139 @@ export function App() {
     setSelectedSellTileKey(null);
   };
 
-  const startFreshGame = (mode: GameMode) => {
+  // Manage Socket.IO connection lifecycle while in MULTIPLAYER mode
+  useEffect(() => {
+    if (gameMode !== 'MULTIPLAYER') {
+      return;
+    }
+
+    const socket = createMultiplayerSocket();
+    socketRef.current = socket;
+
+    const handleConnect = () => {
+      setMpConnected(true);
+      setMpError(null);
+      const currentSession = mpSessionRef.current;
+      if (currentSession) {
+        void emitJoinRoom(socket, {
+          roomCode: currentSession.roomCode,
+          playerName: currentSession.playerName,
+          reconnectToken: currentSession.reconnectToken,
+        })
+          .then((res) => {
+            setMpRoom(res.update.room);
+            setMpPublicState(res.update.publicState);
+          })
+          .catch((err: unknown) => {
+            const msg =
+              err instanceof Error ? err.message : 'Failed to rejoin room.';
+            setMpError(msg);
+          });
+      }
+    };
+
+    const handleDisconnect = () => {
+      setMpConnected(false);
+    };
+
+    const handleRoomState = (update: PersonalizedRoomUpdate) => {
+      setMpRoom(update.room);
+      setMpPublicState(update.publicState);
+    };
+
+    const handleActionError = (payload: { error?: string }) => {
+      if (payload?.error) {
+        setValidationError(payload.error);
+      }
+    };
+
+    socket.on('connect', handleConnect);
+    socket.on('disconnect', handleDisconnect);
+    socket.on('room_state', handleRoomState);
+    socket.on('action_error', handleActionError);
+
+    if (socket.connected) {
+      handleConnect();
+    }
+
+    return () => {
+      const currentSession = mpSessionRef.current;
+      if (currentSession && socket.connected) {
+        socket.emit('leave_room', { roomCode: currentSession.roomCode });
+      }
+      socket.off('connect', handleConnect);
+      socket.off('disconnect', handleDisconnect);
+      socket.off('room_state', handleRoomState);
+      socket.off('action_error', handleActionError);
+      socket.disconnect();
+      socketRef.current = null;
+      setMpConnected(false);
+    };
+  }, [gameMode]);
+
+  const isMultiplayer = gameMode === 'MULTIPLAYER';
+
+  const localPublicState = useMemo(
+    () => sanitizeStateForPlayer(gameState, viewingPlayerId),
+    [gameState, viewingPlayerId],
+  );
+
+  const activePublicState: PublicGameState | null = isMultiplayer
+    ? mpPublicState
+    : localPublicState;
+
+  const activePlayerId = activePublicState
+    ? activePublicState.turnOrder[activePublicState.currentTurnIndex]
+    : '';
+
+  const isLocalBotTurn =
+    gameMode === 'SOLO_BOT' &&
+    gameState.phase === 'ACTIVE' &&
+    gameState.turnOrder[gameState.currentTurnIndex] === BOT_PLAYER_ID;
+
+  const isMpBotTurn = Boolean(
+    isMultiplayer &&
+      mpPublicState &&
+      mpPublicState.phase === 'ACTIVE' &&
+      mpRoom?.seats.find((s) => s.playerId === activePlayerId)?.isBot,
+  );
+
+  const isViewingActivePlayer = isMultiplayer
+    ? Boolean(
+        mpPublicState &&
+          mpSession &&
+          mpPublicState.phase === 'ACTIVE' &&
+          activePlayerId === mpSession.playerId,
+      )
+    : viewingPlayerId === activePlayerId && !isLocalBotTurn;
+
+  const legalActions = useMemo(() => {
+    if (!activePublicState || activePublicState.phase !== 'ACTIVE') return [];
+    if (isMultiplayer) {
+      if (
+        !mpSession ||
+        activePublicState.turnOrder[activePublicState.currentTurnIndex] !==
+          mpSession.playerId
+      ) {
+        return [];
+      }
+      const reconstructed = publicStateToLegalActionState(activePublicState);
+      return getLegalActions(reconstructed, mpSession.playerId);
+    }
+    return getLegalActions(gameState, activePlayerId);
+  }, [
+    activePublicState,
+    isMultiplayer,
+    mpSession,
+    gameState,
+    activePlayerId,
+  ]);
+
+  const activeLogs: GameLogEntry[] = isMultiplayer
+    ? (mpRoom?.logs ?? [])
+    : logs;
+
+  const startFreshLocalGame = (mode: 'HOTSEAT' | 'SOLO_BOT') => {
     const nextSeed = gameSeed + 1;
     const names = mode === 'SOLO_BOT' ? SOLO_BOT_NAMES : HOTSEAT_NAMES;
     const fresh = createInitialGame(names, nextSeed);
@@ -144,15 +295,182 @@ export function App() {
   };
 
   const handleNewGame = () => {
-    startFreshGame(gameMode);
+    if (gameMode === 'MULTIPLAYER') return;
+    startFreshLocalGame(gameMode);
   };
 
   const handleChangeGameMode = (mode: GameMode) => {
     if (mode === gameMode) return;
-    startFreshGame(mode);
+    setValidationError(null);
+    setMpError(null);
+    resetPendingInputs();
+
+    if (mode === 'MULTIPLAYER') {
+      setSavedSession(loadSavedSession());
+      setGameMode('MULTIPLAYER');
+      return;
+    }
+
+    setMpRoom(null);
+    setMpPublicState(null);
+    setMpSession(null);
+    startFreshLocalGame(mode);
+  };
+
+  // Multiplayer Lobby handlers
+  const handleCreateRoom = async (params: {
+    playerName: string;
+    maxPlayers: 2 | 3 | 4;
+    includeBot: boolean;
+  }) => {
+    const socket = socketRef.current;
+    if (!socket || !mpConnected) {
+      setMpError('Not connected to multiplayer server.');
+      return;
+    }
+    setMpBusy(true);
+    setMpError(null);
+    try {
+      const res = await emitCreateRoom(socket, params);
+      const nextSession: MultiplayerSession = {
+        roomCode: res.roomCode,
+        playerId: res.playerId,
+        seatIndex: res.seatIndex,
+        playerName: params.playerName,
+        reconnectToken: res.reconnectToken,
+      };
+      saveSession(nextSession);
+      setSavedSession(nextSession);
+      setMpSession(nextSession);
+      setMpRoom(res.update.room);
+      setMpPublicState(res.update.publicState);
+      setValidationError(null);
+      resetPendingInputs();
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to create room.';
+      setMpError(msg);
+    } finally {
+      setMpBusy(false);
+    }
+  };
+
+  const handleJoinRoom = async (params: {
+    roomCode: string;
+    playerName: string;
+    reconnectToken?: string;
+  }) => {
+    const socket = socketRef.current;
+    if (!socket || !mpConnected) {
+      setMpError('Not connected to multiplayer server.');
+      return;
+    }
+    setMpBusy(true);
+    setMpError(null);
+    try {
+      const res = await emitJoinRoom(socket, params);
+      const seat = res.update.room.seats.find(
+        (s) => s.playerId === res.playerId,
+      );
+      const nextSession: MultiplayerSession = {
+        roomCode: res.roomCode,
+        playerId: res.playerId,
+        seatIndex: res.seatIndex,
+        playerName: seat?.playerName ?? params.playerName,
+        reconnectToken: res.reconnectToken,
+      };
+      saveSession(nextSession);
+      setSavedSession(nextSession);
+      setMpSession(nextSession);
+      setMpRoom(res.update.room);
+      setMpPublicState(res.update.publicState);
+      setValidationError(null);
+      resetPendingInputs();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to join room.';
+      setMpError(msg);
+      if (params.reconnectToken) {
+        clearSavedSession();
+        setSavedSession(null);
+      }
+    } finally {
+      setMpBusy(false);
+    }
+  };
+
+  const handleReconnectSaved = () => {
+    if (!savedSession) return;
+    void handleJoinRoom({
+      roomCode: savedSession.roomCode,
+      playerName: savedSession.playerName,
+      reconnectToken: savedSession.reconnectToken,
+    });
+  };
+
+  const handleDiscardSaved = () => {
+    clearSavedSession();
+    setSavedSession(null);
+  };
+
+  const handleStartMpGame = async () => {
+    const socket = socketRef.current;
+    if (!socket || !mpSession) return;
+    setMpBusy(true);
+    setMpError(null);
+    try {
+      await emitStartGame(socket, {
+        roomCode: mpSession.roomCode,
+        playerId: mpSession.playerId,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to start multiplayer game.';
+      setMpError(msg);
+    } finally {
+      setMpBusy(false);
+    }
+  };
+
+  const handleLeaveMpRoom = () => {
+    const socket = socketRef.current;
+    if (socket && mpSession) {
+      socket.emit('leave_room', { roomCode: mpSession.roomCode });
+    }
+    clearSavedSession();
+    setSavedSession(null);
+    setMpSession(null);
+    setMpRoom(null);
+    setMpPublicState(null);
+    setValidationError(null);
+    setMpError(null);
+    resetPendingInputs();
   };
 
   const executeAction = (action: GameAction) => {
+    if (isMultiplayer) {
+      const socket = socketRef.current;
+      if (!socket || !mpSession || !mpConnected) {
+        setValidationError('Disconnected from multiplayer server.');
+        return;
+      }
+      setValidationError(null);
+      void emitSubmitAction(socket, {
+        roomCode: mpSession.roomCode,
+        playerId: mpSession.playerId,
+        action,
+      })
+        .then(() => {
+          setValidationError(null);
+          resetPendingInputs();
+        })
+        .catch((err: unknown) => {
+          const msg =
+            err instanceof Error ? err.message : 'Action rejected by server.';
+          setValidationError(msg);
+        });
+      return;
+    }
+
     try {
       const snapshotBefore: TurnSnapshot = {
         state: gameState,
@@ -261,7 +579,7 @@ export function App() {
   executeActionRef.current = executeAction;
 
   useEffect(() => {
-    if (!isBotTurn) return;
+    if (!isLocalBotTurn) return;
 
     const timer = window.setTimeout(() => {
       const botAction = chooseBotAction(gameState, BOT_PLAYER_ID);
@@ -269,9 +587,31 @@ export function App() {
     }, 600);
 
     return () => window.clearTimeout(timer);
-  }, [isBotTurn, gameState]);
+  }, [isLocalBotTurn, gameState]);
 
   const handleUndo = () => {
+    if (isMultiplayer) {
+      const socket = socketRef.current;
+      if (!socket || !mpSession || !mpConnected) {
+        setValidationError('Disconnected from multiplayer server.');
+        return;
+      }
+      void emitUndoTurn(socket, {
+        roomCode: mpSession.roomCode,
+        playerId: mpSession.playerId,
+      })
+        .then(() => {
+          setValidationError(null);
+          resetPendingInputs();
+        })
+        .catch((err: unknown) => {
+          const msg =
+            err instanceof Error ? err.message : 'Undo rejected by server.';
+          setValidationError(msg);
+        });
+      return;
+    }
+
     const targetSnapshot =
       actionsTakenThisTurn > 0 && turnSnapshot
         ? turnSnapshot
@@ -296,9 +636,10 @@ export function App() {
     }
   };
 
-  const canUndo =
-    (actionsTakenThisTurn > 0 && turnSnapshot !== null) ||
-    prevTurnSnapshot !== null;
+  const canUndo = isMultiplayer
+    ? Boolean(mpConnected && isViewingActivePlayer && mpRoom?.canUndo)
+    : (actionsTakenThisTurn > 0 && turnSnapshot !== null) ||
+      prevTurnSnapshot !== null;
 
   const legalForSelectedCard = useMemo(() => {
     if (!selectedCardId) return [];
@@ -400,9 +741,10 @@ export function App() {
 
   // Handlers
   const handleSelectCard = (cardId: string) => {
+    if (!activePublicState) return;
     setValidationError(null);
     if (actionMode === 'SCOUT' && selectedCardId && selectedCardId !== cardId) {
-      const card = publicState.viewer.hand.find((c) => c.id === cardId);
+      const card = activePublicState.viewer.hand.find((c) => c.id === cardId);
       if (
         card &&
         (card.kind === 'WILD_LOCATION' || card.kind === 'WILD_INDUSTRY')
@@ -505,11 +847,16 @@ export function App() {
   };
 
   const handleEdgeClick = (edgeId: string) => {
-    if (!selectedCardId || actionMode !== 'NETWORK' || !isViewingActivePlayer) {
+    if (
+      !activePublicState ||
+      !selectedCardId ||
+      actionMode !== 'NETWORK' ||
+      !isViewingActivePlayer
+    ) {
       return;
     }
 
-    if (gameState.era === 'CANAL') {
+    if (activePublicState.era === 'CANAL') {
       executeAction({
         type: 'NETWORK',
         playerId: activePlayerId,
@@ -621,6 +968,7 @@ export function App() {
   };
 
   const handleSwitchSeat = () => {
+    if (isMultiplayer) return;
     const currentIdx = gameState.players.findIndex(
       (p) => p.id === viewingPlayerId,
     );
@@ -630,139 +978,175 @@ export function App() {
     setValidationError(null);
   };
 
+  const allActivePlayers = activePublicState
+    ? [activePublicState.viewer, ...activePublicState.opponents]
+    : [];
+
   return (
     <div className="flex min-h-screen flex-col bg-stone-950 text-stone-100">
       <MarketAndEraBar
-        publicState={publicState}
+        publicState={activePublicState}
         gameMode={gameMode}
-        isBotThinking={isBotTurn}
+        isBotThinking={isLocalBotTurn || isMpBotTurn}
+        mpRoom={mpRoom}
+        mpConnected={mpConnected}
         onChangeGameMode={handleChangeGameMode}
         onNewGame={handleNewGame}
+        onLeaveRoom={handleLeaveMpRoom}
       />
 
-      {gameState.phase === 'GAME_OVER' && (
-        <div className="mx-auto mt-3 w-full max-w-[1680px] px-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/60 bg-amber-950/50 px-5 py-3 shadow-lg">
-            <div>
-              <h2 className="text-base font-bold text-amber-300">
-                Final Scoring Complete —{' '}
-                {gameState.winners
-                  .map(
-                    (id) =>
-                      gameState.players.find((p) => p.id === id)?.name ?? id,
-                  )
-                  .join(' & ')}{' '}
-                Win{gameState.winners.length > 1 ? '' : 's'}!
-              </h2>
-              <p className="text-xs text-stone-300">
-                {gameState.players
-                  .map((p) => `${p.name}: ${p.vp} VP (£${p.money})`)
-                  .join(' • ')}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleNewGame}
-              className="rounded-lg border border-amber-400 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/30"
-            >
-              Play Again
-            </button>
-          </div>
-        </div>
-      )}
-
-      <main className="mx-auto flex w-full max-w-[1680px] flex-1 flex-col gap-3 p-4">
-        {/* Main Board + Side Log */}
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-          <div className="lg:col-span-9">
-            <BoardMap
-              publicState={publicState}
-              actionMode={actionMode}
-              validBuildSlotKeys={validBuildSlotKeys}
-              validNetworkEdgeIds={validNetworkEdgeIds}
-              pendingNetworkEdgeIds={pendingNetworkEdgeIds}
-              validSellTileKeys={validSellTileKeys}
-              selectedSellTileKey={selectedSellTileKey}
-              validMerchantSpaceKeys={validMerchantSpaceKeys}
-              onSlotClick={handleSlotClick}
-              onEdgeClick={handleEdgeClick}
-              onMerchantSpaceClick={handleMerchantSpaceClick}
-            />
-          </div>
-          <div className="lg:col-span-3">
-            <GameLog
-              entries={logs}
-              validationError={validationError}
-              onDismissError={() => setValidationError(null)}
-            />
-          </div>
-        </div>
-
-        {/* Bottom Player Dashboard */}
-        <PlayerDashboard
-          publicState={publicState}
-          isSoloBot={gameMode === 'SOLO_BOT'}
-          isViewingActivePlayer={isViewingActivePlayer}
-          passAndPlay={passAndPlay}
-          canUndo={canUndo}
-          selectedCardId={selectedCardId}
-          actionMode={actionMode}
-          pendingBuildChoice={pendingBuildChoice}
-          pendingNetworkEdgeIds={pendingNetworkEdgeIds}
-          canConfirmSingleRail={canConfirmSingleRail}
-          pendingDevelopIndustries={pendingDevelopIndustries}
-          pendingScoutDiscardIds={pendingScoutDiscardIds}
-          pendingSales={pendingSales}
-          selectedSellTileKey={selectedSellTileKey}
-          legalActionCountsByType={legalActionCountsByType}
-          onSelectCard={handleSelectCard}
-          onSelectActionMode={handleSelectActionMode}
-          onConfirmBuildChoice={(ind) => {
-            if (!selectedCardId || !pendingBuildChoice) return;
-            executeAction({
-              type: 'BUILD',
-              playerId: activePlayerId,
-              cardId: selectedCardId,
-              cityId: pendingBuildChoice.cityId,
-              slotIndex: pendingBuildChoice.slotIndex,
-              industryType: ind,
-            });
+      {isMultiplayer && !activePublicState ? (
+        <MultiplayerLobby
+          connected={mpConnected}
+          busy={mpBusy}
+          error={mpError}
+          room={mpRoom}
+          session={mpSession}
+          savedSession={savedSession}
+          onDismissError={() => setMpError(null)}
+          onCreateRoom={(params) => {
+            void handleCreateRoom(params);
           }}
-          onConfirmSingleRail={() => {
-            if (!selectedCardId || pendingNetworkEdgeIds.length !== 1) return;
-            executeAction({
-              type: 'NETWORK',
-              playerId: activePlayerId,
-              cardId: selectedCardId,
-              edgeIds: [pendingNetworkEdgeIds[0]],
-            });
+          onJoinRoom={(params) => {
+            void handleJoinRoom(params);
           }}
-          onCancelPendingNetwork={() => setPendingNetworkEdgeIds([])}
-          onToggleDevelopIndustry={handleToggleDevelopIndustry}
-          onConfirmDevelop={handleConfirmDevelop}
-          onConfirmScout={handleConfirmScout}
-          onConfirmSell={() => {
-            if (!selectedCardId || pendingSales.length === 0) return;
-            executeAction({
-              type: 'SELL',
-              playerId: activePlayerId,
-              cardId: selectedCardId,
-              sales: pendingSales,
-            });
+          onReconnectSaved={handleReconnectSaved}
+          onDiscardSaved={handleDiscardSaved}
+          onStartGame={() => {
+            void handleStartMpGame();
           }}
-          onClearPendingSell={() => {
-            setPendingSales([]);
-            setSelectedSellTileKey(null);
-          }}
-          onUndo={handleUndo}
-          onSwitchSeat={handleSwitchSeat}
-          onTogglePassAndPlay={() => setPassAndPlay((p) => !p)}
-          onJumpToActivePlayer={() => {
-            setViewingPlayerId(activePlayerId);
-            resetPendingInputs();
-          }}
+          onLeaveRoom={handleLeaveMpRoom}
+          onBackToLocal={() => handleChangeGameMode('HOTSEAT')}
         />
-      </main>
+      ) : activePublicState ? (
+        <>
+          {activePublicState.phase === 'GAME_OVER' && (
+            <div className="mx-auto mt-3 w-full max-w-[1680px] px-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/60 bg-amber-950/50 px-5 py-3 shadow-lg">
+                <div>
+                  <h2 className="text-base font-bold text-amber-300">
+                    Final Scoring Complete —{' '}
+                    {activePublicState.winners
+                      .map(
+                        (id) =>
+                          allActivePlayers.find((p) => p.id === id)?.name ?? id,
+                      )
+                      .join(' & ')}{' '}
+                    Win{activePublicState.winners.length > 1 ? '' : 's'}!
+                  </h2>
+                  <p className="text-xs text-stone-300">
+                    {allActivePlayers
+                      .map((p) => `${p.name}: ${p.vp} VP (£${p.money})`)
+                      .join(' • ')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={isMultiplayer ? handleLeaveMpRoom : handleNewGame}
+                  className="rounded-lg border border-amber-400 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/30"
+                >
+                  {isMultiplayer ? 'Return to Lobby' : 'Play Again'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <main className="mx-auto flex w-full max-w-[1680px] flex-1 flex-col gap-3 p-4">
+            {/* Main Board + Side Log */}
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+              <div className="lg:col-span-9">
+                <BoardMap
+                  publicState={activePublicState}
+                  actionMode={actionMode}
+                  validBuildSlotKeys={validBuildSlotKeys}
+                  validNetworkEdgeIds={validNetworkEdgeIds}
+                  pendingNetworkEdgeIds={pendingNetworkEdgeIds}
+                  validSellTileKeys={validSellTileKeys}
+                  selectedSellTileKey={selectedSellTileKey}
+                  validMerchantSpaceKeys={validMerchantSpaceKeys}
+                  onSlotClick={handleSlotClick}
+                  onEdgeClick={handleEdgeClick}
+                  onMerchantSpaceClick={handleMerchantSpaceClick}
+                />
+              </div>
+              <div className="lg:col-span-3">
+                <GameLog
+                  entries={activeLogs}
+                  validationError={validationError}
+                  onDismissError={() => setValidationError(null)}
+                />
+              </div>
+            </div>
+
+            {/* Bottom Player Dashboard */}
+            <PlayerDashboard
+              publicState={activePublicState}
+              isSoloBot={gameMode === 'SOLO_BOT'}
+              isMultiplayer={isMultiplayer}
+              isViewingActivePlayer={isViewingActivePlayer}
+              passAndPlay={passAndPlay}
+              canUndo={canUndo}
+              selectedCardId={selectedCardId}
+              actionMode={actionMode}
+              pendingBuildChoice={pendingBuildChoice}
+              pendingNetworkEdgeIds={pendingNetworkEdgeIds}
+              canConfirmSingleRail={canConfirmSingleRail}
+              pendingDevelopIndustries={pendingDevelopIndustries}
+              pendingScoutDiscardIds={pendingScoutDiscardIds}
+              pendingSales={pendingSales}
+              selectedSellTileKey={selectedSellTileKey}
+              legalActionCountsByType={legalActionCountsByType}
+              onSelectCard={handleSelectCard}
+              onSelectActionMode={handleSelectActionMode}
+              onConfirmBuildChoice={(ind) => {
+                if (!selectedCardId || !pendingBuildChoice) return;
+                executeAction({
+                  type: 'BUILD',
+                  playerId: activePlayerId,
+                  cardId: selectedCardId,
+                  cityId: pendingBuildChoice.cityId,
+                  slotIndex: pendingBuildChoice.slotIndex,
+                  industryType: ind,
+                });
+              }}
+              onConfirmSingleRail={() => {
+                if (!selectedCardId || pendingNetworkEdgeIds.length !== 1)
+                  return;
+                executeAction({
+                  type: 'NETWORK',
+                  playerId: activePlayerId,
+                  cardId: selectedCardId,
+                  edgeIds: [pendingNetworkEdgeIds[0]],
+                });
+              }}
+              onCancelPendingNetwork={() => setPendingNetworkEdgeIds([])}
+              onToggleDevelopIndustry={handleToggleDevelopIndustry}
+              onConfirmDevelop={handleConfirmDevelop}
+              onConfirmScout={handleConfirmScout}
+              onConfirmSell={() => {
+                if (!selectedCardId || pendingSales.length === 0) return;
+                executeAction({
+                  type: 'SELL',
+                  playerId: activePlayerId,
+                  cardId: selectedCardId,
+                  sales: pendingSales,
+                });
+              }}
+              onClearPendingSell={() => {
+                setPendingSales([]);
+                setSelectedSellTileKey(null);
+              }}
+              onUndo={handleUndo}
+              onSwitchSeat={handleSwitchSeat}
+              onTogglePassAndPlay={() => setPassAndPlay((p) => !p)}
+              onJumpToActivePlayer={() => {
+                setViewingPlayerId(activePlayerId);
+                resetPendingInputs();
+              }}
+            />
+          </main>
+        </>
+      ) : null}
     </div>
   );
 }

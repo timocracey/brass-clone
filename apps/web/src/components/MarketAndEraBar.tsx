@@ -5,15 +5,19 @@ import {
   type PublicGameState,
 } from '@brass-clone/engine';
 import { getPlayerPalette } from '../uiUtils';
+import type { PublicRoomSummary } from '../multiplayerClient';
 
-export type GameMode = 'HOTSEAT' | 'SOLO_BOT';
+export type GameMode = 'HOTSEAT' | 'SOLO_BOT' | 'MULTIPLAYER';
 
 interface MarketAndEraBarProps {
-  publicState: PublicGameState;
+  publicState: PublicGameState | null;
   gameMode: GameMode;
   isBotThinking: boolean;
+  mpRoom?: PublicRoomSummary | null;
+  mpConnected?: boolean;
   onChangeGameMode: (mode: GameMode) => void;
   onNewGame: () => void;
+  onLeaveRoom?: () => void;
 }
 
 function getBuyPrice(track: MarketTrack): number {
@@ -120,12 +124,20 @@ export function MarketAndEraBar({
   publicState,
   gameMode,
   isBotThinking,
+  mpRoom,
+  mpConnected,
   onChangeGameMode,
   onNewGame,
+  onLeaveRoom,
 }: MarketAndEraBarProps) {
-  const allPlayers = [publicState.viewer, ...publicState.opponents];
+  const allPlayers = publicState
+    ? [publicState.viewer, ...publicState.opponents]
+    : [];
   const playerMap = new Map(allPlayers.map((p) => [p.id, p]));
-  const activePlayerId = publicState.turnOrder[publicState.currentTurnIndex];
+  const activePlayerId = publicState
+    ? publicState.turnOrder[publicState.currentTurnIndex]
+    : null;
+  const seatMap = new Map((mpRoom?.seats ?? []).map((s) => [s.playerId, s]));
 
   return (
     <header className="border-b border-stone-800 bg-stone-950/95 px-4 py-2.5 shadow-md">
@@ -136,100 +148,140 @@ export function MarketAndEraBar({
             <span className="text-sm font-bold tracking-wide text-amber-400 uppercase">
               Iron &amp; Canal
             </span>
-            <span
-              className={`rounded-md border px-2.5 py-1 text-xs font-bold tracking-wider uppercase ${
-                publicState.era === 'CANAL'
-                  ? 'border-cyan-600/70 bg-cyan-950/70 text-cyan-300'
-                  : 'border-amber-600/70 bg-amber-950/70 text-amber-300'
-              }`}
-            >
-              {publicState.era} Era
-            </span>
+            {publicState ? (
+              <span
+                className={`rounded-md border px-2.5 py-1 text-xs font-bold tracking-wider uppercase ${
+                  publicState.era === 'CANAL'
+                    ? 'border-cyan-600/70 bg-cyan-950/70 text-cyan-300'
+                    : 'border-amber-600/70 bg-amber-950/70 text-amber-300'
+                }`}
+              >
+                {publicState.era} Era
+              </span>
+            ) : (
+              <span className="rounded-md border border-emerald-600/70 bg-emerald-950/70 px-2.5 py-1 text-xs font-bold tracking-wider text-emerald-300 uppercase">
+                Multiplayer
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 rounded-lg border border-stone-800 bg-stone-900 px-3 py-1.5 text-xs">
-            <span className="font-semibold text-stone-200">
-              Round {publicState.round}/{publicState.maxRounds}
-            </span>
-            <span className="text-stone-600">•</span>
-            <span className="text-stone-400">
-              Deck: <strong className="text-stone-200">{publicState.drawDeckCount}</strong>
-            </span>
-            <span className="text-stone-600">•</span>
-            <span className="text-stone-400">
-              Actions Left:{' '}
-              <strong className="text-emerald-300">
-                {publicState.phase === 'GAME_OVER'
-                  ? 0
-                  : publicState.actionsRemainingThisTurn}
-              </strong>
-            </span>
-          </div>
+          {publicState && (
+            <div className="flex items-center gap-2 rounded-lg border border-stone-800 bg-stone-900 px-3 py-1.5 text-xs">
+              <span className="font-semibold text-stone-200">
+                Round {publicState.round}/{publicState.maxRounds}
+              </span>
+              <span className="text-stone-600">•</span>
+              <span className="text-stone-400">
+                Deck:{' '}
+                <strong className="text-stone-200">
+                  {publicState.drawDeckCount}
+                </strong>
+              </span>
+              <span className="text-stone-600">•</span>
+              <span className="text-stone-400">
+                Actions Left:{' '}
+                <strong className="text-emerald-300">
+                  {publicState.phase === 'GAME_OVER'
+                    ? 0
+                    : publicState.actionsRemainingThisTurn}
+                </strong>
+              </span>
+            </div>
+          )}
+
+          {gameMode === 'MULTIPLAYER' && mpRoom && (
+            <div className="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/35 px-2.5 py-1.5 text-xs">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  mpConnected ? 'bg-emerald-400' : 'animate-pulse bg-rose-400'
+                }`}
+              />
+              <span className="text-stone-400">Room</span>
+              <span className="font-mono font-bold tracking-wider text-amber-300">
+                {mpRoom.roomCode}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Turn Order Track */}
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-            Turn Order
-          </span>
+        {publicState && (
           <div className="flex items-center gap-2">
-            {publicState.turnOrder.map((pid, idx) => {
-              const p = playerMap.get(pid);
-              if (!p) return null;
-              const palette = getPlayerPalette(pid);
-              const isCurrent =
-                publicState.phase === 'ACTIVE' && pid === activePlayerId;
-              const income = getIncomeLevelFromSpaces(p.incomeSpaces);
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+              Turn Order
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {publicState.turnOrder.map((pid, idx) => {
+                const p = playerMap.get(pid);
+                if (!p) return null;
+                const palette = getPlayerPalette(pid);
+                const isCurrent =
+                  publicState.phase === 'ACTIVE' && pid === activePlayerId;
+                const income = getIncomeLevelFromSpaces(p.incomeSpaces);
+                const seat = seatMap.get(pid);
 
-              return (
-                <div
-                  key={pid}
-                  className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition ${
-                    isCurrent
-                      ? `${palette.border} bg-stone-900 shadow-lg ${palette.glow} ring-1 ring-stone-500/40`
-                      : 'border-stone-800 bg-stone-900/60 opacity-85'
-                  }`}
-                >
-                  <span className="font-mono text-[11px] text-stone-500">
-                    #{idx + 1}
-                  </span>
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: palette.stroke }}
-                  />
-                  <span className={`font-semibold ${palette.badgeText}`}>
-                    {p.name}
-                  </span>
-                  <span className="font-mono text-[11px] text-stone-300">
-                    £{p.money}
-                  </span>
-                  <span className="font-mono text-[11px] text-stone-400">
-                    ({income >= 0 ? `+${income}` : income})
-                  </span>
-                  <span className="rounded bg-stone-800 px-1.5 py-0.5 font-mono text-[10px] text-stone-300">
-                    Spent £{p.moneySpentThisRound}
-                  </span>
-                  <span className="rounded bg-stone-800/90 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
-                    {p.vp} VP
-                  </span>
-                </div>
-              );
-            })}
+                return (
+                  <div
+                    key={pid}
+                    className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                      isCurrent
+                        ? `${palette.border} bg-stone-900 shadow-lg ${palette.glow} ring-1 ring-stone-500/40`
+                        : 'border-stone-800 bg-stone-900/60 opacity-85'
+                    }`}
+                  >
+                    <span className="font-mono text-[11px] text-stone-500">
+                      #{idx + 1}
+                    </span>
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ backgroundColor: palette.stroke }}
+                    />
+                    <span className={`font-semibold ${palette.badgeText}`}>
+                      {p.name}
+                    </span>
+                    {seat && !seat.isBot && !seat.connected && (
+                      <span
+                        className="rounded bg-rose-500/20 px-1 py-0.5 text-[9px] font-semibold uppercase text-rose-300"
+                        title="Player disconnected"
+                      >
+                        Offline
+                      </span>
+                    )}
+                    <span className="font-mono text-[11px] text-stone-300">
+                      £{p.money}
+                    </span>
+                    <span className="font-mono text-[11px] text-stone-400">
+                      ({income >= 0 ? `+${income}` : income})
+                    </span>
+                    <span className="rounded bg-stone-800 px-1.5 py-0.5 font-mono text-[10px] text-stone-300">
+                      Spent £{p.moneySpentThisRound}
+                    </span>
+                    <span className="rounded bg-stone-800/90 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                      {p.vp} VP
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* Coal & Iron Markets + Mode Toggle + New Game */}
+        {/* Coal & Iron Markets + Mode Toggle + New Game / Leave Room */}
         <div className="flex flex-wrap items-center gap-2.5">
-          <MarketWidget
-            title="Coal"
-            accent="coal"
-            track={publicState.coalMarket}
-          />
-          <MarketWidget
-            title="Iron"
-            accent="iron"
-            track={publicState.ironMarket}
-          />
+          {publicState && (
+            <>
+              <MarketWidget
+                title="Coal"
+                accent="coal"
+                track={publicState.coalMarket}
+              />
+              <MarketWidget
+                title="Iron"
+                accent="iron"
+                track={publicState.ironMarket}
+              />
+            </>
+          )}
 
           <div
             className="flex items-center rounded-lg border border-stone-700 bg-stone-900 p-0.5 text-xs"
@@ -258,6 +310,17 @@ export function MarketAndEraBar({
             >
               Solo vs. Bot
             </button>
+            <button
+              type="button"
+              onClick={() => onChangeGameMode('MULTIPLAYER')}
+              className={`rounded-md px-2.5 py-1.5 font-semibold transition ${
+                gameMode === 'MULTIPLAYER'
+                  ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/50'
+                  : 'text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              Online MP
+            </button>
           </div>
 
           {isBotThinking && (
@@ -266,13 +329,25 @@ export function MarketAndEraBar({
             </span>
           )}
 
-          <button
-            type="button"
-            onClick={onNewGame}
-            className="rounded-lg border border-stone-700 bg-stone-800 px-3 py-2 text-xs font-semibold text-stone-200 transition hover:border-amber-500/60 hover:bg-stone-700"
-          >
-            New Game
-          </button>
+          {gameMode === 'MULTIPLAYER' ? (
+            mpRoom && onLeaveRoom ? (
+              <button
+                type="button"
+                onClick={onLeaveRoom}
+                className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-900/60"
+              >
+                Leave Room
+              </button>
+            ) : null
+          ) : (
+            <button
+              type="button"
+              onClick={onNewGame}
+              className="rounded-lg border border-stone-700 bg-stone-800 px-3 py-2 text-xs font-semibold text-stone-200 transition hover:border-amber-500/60 hover:bg-stone-700"
+            >
+              New Game
+            </button>
+          )}
         </div>
       </div>
     </header>

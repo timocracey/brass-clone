@@ -3,6 +3,9 @@ node_modules/
 .pnp
 .pnp.*
 
+# Runtime server persistence
+apps/server/data/
+
 # Build outputs
 dist/
 build/

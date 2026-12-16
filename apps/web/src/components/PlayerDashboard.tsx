@@ -24,6 +24,7 @@ export interface BuildChoicePrompt {
 interface PlayerDashboardProps {
   publicState: PublicGameState;
   isSoloBot: boolean;
+  isMultiplayer?: boolean;
   isViewingActivePlayer: boolean;
   passAndPlay: boolean;
   canUndo: boolean;
@@ -70,6 +71,7 @@ const ACTION_BUTTONS: {
 export function PlayerDashboard({
   publicState,
   isSoloBot,
+  isMultiplayer = false,
   isViewingActivePlayer,
   passAndPlay,
   canUndo,
@@ -111,7 +113,9 @@ export function PlayerDashboard({
       const activeName =
         publicState.opponents.find((o) => o.id === activePlayerId)?.name ??
         activePlayerId;
-      return `Observing ${viewer.name}. It is currently ${activeName}'s turn.`;
+      return isMultiplayer
+        ? `Waiting for ${activeName} to complete their turn…`
+        : `Observing ${viewer.name}. It is currently ${activeName}'s turn.`;
     }
     if (!selectedCardId) {
       return 'Step 1: Select a card from your hand below to discard for your action.';
@@ -223,17 +227,20 @@ export function PlayerDashboard({
 
         {/* Hotseat Controls & Undo */}
         <div className="flex flex-wrap items-center gap-2">
-          {!isSoloBot && !isViewingActivePlayer && publicState.phase === 'ACTIVE' && (
-            <button
-              type="button"
-              onClick={onJumpToActivePlayer}
-              className="rounded-lg border border-emerald-500/60 bg-emerald-950/60 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-900/70"
-            >
-              Jump to Active Turn
-            </button>
-          )}
+          {!isSoloBot &&
+            !isMultiplayer &&
+            !isViewingActivePlayer &&
+            publicState.phase === 'ACTIVE' && (
+              <button
+                type="button"
+                onClick={onJumpToActivePlayer}
+                className="rounded-lg border border-emerald-500/60 bg-emerald-950/60 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-900/70"
+              >
+                Jump to Active Turn
+              </button>
+            )}
 
-          {!isSoloBot && (
+          {!isSoloBot && !isMultiplayer && (
             <>
               <button
                 type="button"

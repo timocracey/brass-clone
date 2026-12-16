@@ -12,7 +12,8 @@
   "dependencies": {
     "@brass-clone/engine": "*",
     "react": "latest",
-    "react-dom": "latest"
+    "react-dom": "latest",
+    "socket.io-client": "^4.8.4"
   },
   "devDependencies": {
     "@tailwindcss/vite": "latest",
