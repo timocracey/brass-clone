@@ -12,8 +12,8 @@ import {
   type RouteEdge,
 } from '@brass-clone/engine';
 import type { ActionPreview } from '../actionPreview';
+import { MidlandsMapBackdrop } from './MidlandsMapBackdrop';
 import {
-  INDUSTRY_META,
   REGION_COLORS,
   formatMerchantBonus,
   getPlayerPalette,
@@ -49,14 +49,73 @@ interface BoardMapProps {
   ) => void;
 }
 
-const SLOT_WIDTH = 30;
-const SLOT_HEIGHT = 23;
+const SLOT_WIDTH = 46;
+const SLOT_HEIGHT = 31;
 const SLOT_GAP = 4;
 
+const MERCHANT_SPACE_WIDTH = 62;
+const MERCHANT_SPACE_HEIGHT = 60;
+const MERCHANT_SPACE_GAP = 6;
+const MERCHANT_BOX_PAD = 9;
+
+const SLOT_INDUSTRY_STYLE: Record<
+  IndustryType,
+  {
+    label: string;
+    shortLabel: string;
+    color: string;
+    soloSize: number;
+    dualSize: number;
+  }
+> = {
+  COTTON_MILL: {
+    label: 'COTTON',
+    shortLabel: 'COTN',
+    color: '#bae6fd',
+    soloSize: 10.6,
+    dualSize: 9.6,
+  },
+  COAL_MINE: {
+    label: 'COAL',
+    shortLabel: 'COAL',
+    color: '#f8fafc',
+    soloSize: 12.5,
+    dualSize: 10.8,
+  },
+  IRON_WORKS: {
+    label: 'IRON',
+    shortLabel: 'IRON',
+    color: '#fdba74',
+    soloSize: 12.5,
+    dualSize: 10.8,
+  },
+  MANUFACTURER: {
+    label: 'MFG',
+    shortLabel: 'MFG',
+    color: '#c7d2fe',
+    soloSize: 12.5,
+    dualSize: 10.8,
+  },
+  POTTERY: {
+    label: 'POTTERY',
+    shortLabel: 'POT',
+    color: '#a7f3d0',
+    soloSize: 9.4,
+    dualSize: 8.8,
+  },
+  BREWERY: {
+    label: 'BREW',
+    shortLabel: 'BREW',
+    color: '#fde68a',
+    soloSize: 12.5,
+    dualSize: 10.8,
+  },
+};
+
 function getCityRadius(totalSlots: number): number {
-  if (totalSlots === 1) return 32;
-  if (totalSlots === 2) return 43;
-  return 52;
+  if (totalSlots === 1) return 36;
+  if (totalSlots === 2) return 56;
+  return 64;
 }
 
 function getSlotPosition(
@@ -106,74 +165,144 @@ function renderResourceBadge(tile: PlacedIndustryTile) {
 
   if (tile.coalRemaining > 0) {
     fill = '#18181b';
-    border = '#d4d4d8';
-    textFill = '#fafafa';
+    border = '#e4e4e7';
+    textFill = '#ffffff';
     count = tile.coalRemaining;
     iconKind = 'cube';
   } else if (tile.ironRemaining > 0) {
     fill = '#431407';
     border = '#fb923c';
-    textFill = '#fed7aa';
+    textFill = '#ffedd5';
     count = tile.ironRemaining;
     iconKind = 'cube';
   } else if (tile.beerRemaining > 0) {
     fill = '#451a03';
     border = '#fbbf24';
-    textFill = '#fde68a';
+    textFill = '#fef3c7';
     count = tile.beerRemaining;
     iconKind = 'barrel';
   }
 
   if (count === 0) return null;
 
-  const badgeWidth = 22;
-  const badgeHeight = 10;
+  const badgeWidth = 34;
+  const badgeHeight = 13;
   const bx = (SLOT_WIDTH - badgeWidth) / 2;
-  const by = 11.5;
+  const by = 15.5;
 
   return (
     <g transform={`translate(${bx}, ${by})`}>
       <rect
         width={badgeWidth}
         height={badgeHeight}
-        rx={2.5}
+        rx={3}
         fill={fill}
         stroke={border}
-        strokeWidth={0.85}
+        strokeWidth={1.1}
       />
       {iconKind === 'cube' ? (
         <rect
-          x={2.5}
-          y={2.5}
-          width={5}
-          height={5}
-          rx={0.9}
+          x={4.5}
+          y={3}
+          width={7}
+          height={7}
+          rx={1.2}
           fill={border}
           stroke="#09090b"
-          strokeWidth={0.4}
+          strokeWidth={0.5}
         />
       ) : (
         <ellipse
-          cx={5}
-          cy={5}
-          rx={2.7}
-          ry={3.1}
+          cx={8}
+          cy={6.5}
+          rx={3.6}
+          ry={4}
           fill={border}
           stroke="#09090b"
-          strokeWidth={0.4}
+          strokeWidth={0.5}
         />
       )}
       <text
-        x={15}
-        y={7.8}
+        x={23}
+        y={10.1}
         textAnchor="middle"
         fill={textFill}
-        fontSize={7.8}
+        fontSize={10.2}
         fontWeight={800}
       >
         {count}
       </text>
     </g>
+  );
+}
+
+function renderEmptySlotLabels(
+  industries: IndustryType[],
+  isValidTarget: boolean,
+) {
+  if (industries.length === 1) {
+    const info = SLOT_INDUSTRY_STYLE[industries[0]];
+    return (
+      <text
+        x={SLOT_WIDTH / 2}
+        y={SLOT_HEIGHT / 2 + info.soloSize * 0.36}
+        textAnchor="middle"
+        fill={isValidTarget ? '#ecfdf5' : info.color}
+        fontSize={info.soloSize}
+        fontWeight={800}
+        letterSpacing="0.03em"
+        stroke="#090705"
+        strokeWidth={2.6}
+        paintOrder="stroke"
+      >
+        {info.label}
+      </text>
+    );
+  }
+
+  const top = SLOT_INDUSTRY_STYLE[industries[0]];
+  const bottom = SLOT_INDUSTRY_STYLE[industries[1]];
+
+  return (
+    <>
+      <text
+        x={SLOT_WIDTH / 2}
+        y={12.4}
+        textAnchor="middle"
+        fill={isValidTarget ? '#ecfdf5' : top.color}
+        fontSize={top.dualSize}
+        fontWeight={800}
+        letterSpacing="0.025em"
+        stroke="#090705"
+        strokeWidth={2.4}
+        paintOrder="stroke"
+      >
+        {top.label}
+      </text>
+      <line
+        x1={5}
+        y1={15.5}
+        x2={SLOT_WIDTH - 5}
+        y2={15.5}
+        stroke={isValidTarget ? '#34d399' : '#57534e'}
+        strokeWidth={0.85}
+        opacity={0.75}
+      />
+      <text
+        x={SLOT_WIDTH / 2}
+        y={26.4}
+        textAnchor="middle"
+        fill={isValidTarget ? '#ecfdf5' : bottom.color}
+        fontSize={bottom.dualSize}
+        fontWeight={800}
+        letterSpacing="0.025em"
+        stroke="#090705"
+        strokeWidth={2.4}
+        paintOrder="stroke"
+      >
+        {bottom.label}
+      </text>
+    </>
   );
 }
 
@@ -187,10 +316,6 @@ function edgeAngleDeg(edge: RouteEdge): number {
   const a = CITY_BY_ID[edge.cityA];
   const b = CITY_BY_ID[edge.cityB];
   return (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
-}
-
-function formatAllowedShort(industries: IndustryType[]): string {
-  return industries.map((i) => INDUSTRY_META[i].short).join('/');
 }
 
 export function BoardMap({
@@ -342,8 +467,8 @@ export function BoardMap({
         )}
 
         <svg
-          viewBox="0 0 1360 1320"
-          className="h-full max-h-[720px] w-full select-none"
+          viewBox="0 0 1440 1360"
+          className="h-full max-h-[820px] w-full select-none"
           preserveAspectRatio="xMidYMid meet"
         >
           <defs>
@@ -354,18 +479,10 @@ export function BoardMap({
                 <feMergeNode in="SourceGraphic" />
               </feMerge>
             </filter>
-            <pattern
-              id="grid-dots"
-              width="36"
-              height="36"
-              patternUnits="userSpaceOnUse"
-            >
-              <circle cx="1" cy="1" r="1" fill="#292524" />
-            </pattern>
           </defs>
 
-          {/* Subtle Blueprint Background */}
-          <rect width="1360" height="1320" fill="url(#grid-dots)" opacity={0.65} />
+          {/* Layered Victorian Antique Cartography Backdrop of the West Midlands */}
+          <MidlandsMapBackdrop />
 
           {/* Route Edges: Distinct Canal Waterway vs. Rail Track Styling */}
           <g>
@@ -624,41 +741,97 @@ export function BoardMap({
             {CITIES.map((city) => {
               if (city.isMerchant) {
                 const spaces = city.merchantSpaces ?? [];
-                const boxWidth = spaces.length * 46 + 14;
-                const boxHeight = 56;
+                const spacesSpan =
+                  spaces.length * MERCHANT_SPACE_WIDTH +
+                  Math.max(0, spaces.length - 1) * MERCHANT_SPACE_GAP;
+                const boxWidth = Math.max(92, spacesSpan + MERCHANT_BOX_PAD * 2);
+                const boxHeight = MERCHANT_SPACE_HEIGHT + MERCHANT_BOX_PAD * 2;
+                const startSpacesX = -spacesSpan / 2;
+
+                const merchantHasValidTarget = spaces.some((_, spaceIndex) =>
+                  validMerchantSpaceKeys.has(
+                    merchantSpaceKey(city.id, spaceIndex),
+                  ),
+                );
+                const titleWidth = Math.max(
+                  96,
+                  city.name.length * 9 + 20,
+                );
 
                 return (
                   <g
                     key={city.id}
                     transform={`translate(${city.x}, ${city.y})`}
                   >
+                    {/* Outer Antique Gold/Brass Merchant Shield Plaque */}
                     <rect
                       x={-boxWidth / 2}
                       y={-boxHeight / 2}
                       width={boxWidth}
                       height={boxHeight}
                       rx={10}
-                      fill="#1c1917"
-                      stroke="#78716c"
-                      strokeWidth={1.8}
+                      fill="#18130d"
+                      fillOpacity={0.96}
+                      stroke={merchantHasValidTarget ? '#10b981' : '#d4a857'}
+                      strokeWidth={merchantHasValidTarget ? 3.2 : 2.8}
+                      filter={
+                        merchantHasValidTarget ? 'url(#valid-glow)' : undefined
+                      }
                     />
+                    {/* Inner recessed brass hairline rule */}
                     <rect
-                      x={-48}
-                      y={-boxHeight / 2 - 20}
-                      width={96}
-                      height={16}
-                      rx={4}
-                      fill="#0c0a09"
-                      fillOpacity={0.9}
+                      x={-boxWidth / 2 + 4}
+                      y={-boxHeight / 2 + 4}
+                      width={boxWidth - 8}
+                      height={boxHeight - 8}
+                      rx={7}
+                      fill="none"
+                      stroke="#7a5b30"
+                      strokeWidth={1}
+                      opacity={0.75}
+                    />
+
+                    {/* Corner Brass Rivets */}
+                    {[
+                      [-boxWidth / 2 + 6, -boxHeight / 2 + 6],
+                      [boxWidth / 2 - 6, -boxHeight / 2 + 6],
+                      [-boxWidth / 2 + 6, boxHeight / 2 - 6],
+                      [boxWidth / 2 - 6, boxHeight / 2 - 6],
+                    ].map(([rx, ry], idx) => (
+                      <circle
+                        key={idx}
+                        cx={rx}
+                        cy={ry}
+                        r={2.1}
+                        fill="#d4a857"
+                        stroke="#2b1e0c"
+                        strokeWidth={0.6}
+                      />
+                    ))}
+
+                    {/* High-Contrast Merchant Name Header Banner */}
+                    <rect
+                      x={-titleWidth / 2}
+                      y={-boxHeight / 2 - 14}
+                      width={titleWidth}
+                      height={20}
+                      rx={5}
+                      fill="#0e0b08"
+                      fillOpacity={0.96}
+                      stroke="#c89d54"
+                      strokeWidth={1.5}
                     />
                     <text
                       x={0}
-                      y={-boxHeight / 2 - 8}
+                      y={-boxHeight / 2 + 0.5}
                       textAnchor="middle"
-                      fill="#d6d3d1"
-                      fontSize={11.5}
-                      fontWeight={700}
-                      letterSpacing="0.05em"
+                      fill="#fde68a"
+                      fontSize={12.5}
+                      fontWeight={800}
+                      letterSpacing="0.07em"
+                      stroke="#090705"
+                      strokeWidth={2.5}
+                      paintOrder="stroke"
                     >
                       {city.name.toUpperCase()}
                     </text>
@@ -666,8 +839,10 @@ export function BoardMap({
                     {spaces.map((spaceDef, spaceIndex) => {
                       const mKey = merchantSpaceKey(city.id, spaceIndex);
                       const spaceState = publicState.merchantSpaces[mKey];
-                      const sx = -boxWidth / 2 + 7 + spaceIndex * 46;
-                      const sy = -boxHeight / 2 + 7;
+                      const sx =
+                        startSpacesX +
+                        spaceIndex * (MERCHANT_SPACE_WIDTH + MERCHANT_SPACE_GAP);
+                      const sy = -MERCHANT_SPACE_HEIGHT / 2;
                       const isValidTarget = validMerchantSpaceKeys.has(mKey);
                       const isClickable =
                         actionMode === 'SELL' &&
@@ -676,21 +851,27 @@ export function BoardMap({
 
                       if (!spaceState) {
                         return (
-                          <g key={spaceIndex} transform={`translate(${sx}, ${sy})`}>
+                          <g
+                            key={spaceIndex}
+                            transform={`translate(${sx}, ${sy})`}
+                          >
                             <rect
-                              width={42}
-                              height={42}
+                              width={MERCHANT_SPACE_WIDTH}
+                              height={MERCHANT_SPACE_HEIGHT}
                               rx={6}
-                              fill="#0c0a09"
-                              stroke="#292524"
-                              strokeDasharray="2 2"
+                              fill="#100d0a"
+                              stroke="#3f362d"
+                              strokeWidth={1.2}
+                              strokeDasharray="3 2.5"
                             />
                             <text
-                              x={21}
-                              y={25}
+                              x={MERCHANT_SPACE_WIDTH / 2}
+                              y={MERCHANT_SPACE_HEIGHT / 2 + 4.5}
                               textAnchor="middle"
-                              fill="#57534e"
-                              fontSize={10}
+                              fill="#78716c"
+                              fontSize={12}
+                              fontWeight={800}
+                              letterSpacing="0.04em"
                             >
                               {spaceDef.minPlayers}P+
                             </text>
@@ -700,14 +881,35 @@ export function BoardMap({
 
                       const accepted =
                         spaceState.tile?.acceptedIndustries ?? [];
-                      const acceptedLabel =
-                        accepted.length === 0
-                          ? '—'
-                          : accepted.length === 3
-                            ? 'ANY'
-                            : accepted
-                                .map((a) => INDUSTRY_META[a].short)
-                                .join('/');
+                      let demandLabel = 'BLANK';
+                      let demandColor = '#78716c';
+                      let demandSize = 10.5;
+
+                      if (accepted.length === 3) {
+                        demandLabel = 'ANY';
+                        demandColor = '#fde68a';
+                        demandSize = 13;
+                      } else if (accepted.length === 1) {
+                        const style = SLOT_INDUSTRY_STYLE[accepted[0]];
+                        demandLabel = style.label;
+                        demandColor = style.color;
+                        demandSize =
+                          style.label.length >= 7
+                            ? 10.2
+                            : style.label.length >= 6
+                              ? 11.2
+                              : 12.8;
+                      } else if (accepted.length > 1) {
+                        demandLabel = accepted
+                          .map((a) => SLOT_INDUSTRY_STYLE[a].shortLabel)
+                          .join('/');
+                        demandColor = '#f5f5f4';
+                        demandSize = 10;
+                      }
+
+                      const bonusText = formatMerchantBonus(
+                        spaceState.bonus,
+                      ).toUpperCase();
 
                       return (
                         <g
@@ -734,51 +936,104 @@ export function BoardMap({
                           className={isClickable ? 'cursor-pointer' : undefined}
                         >
                           <rect
-                            width={42}
-                            height={42}
+                            width={MERCHANT_SPACE_WIDTH}
+                            height={MERCHANT_SPACE_HEIGHT}
                             rx={6}
-                            fill={isValidTarget ? '#064e3b' : '#292524'}
-                            stroke={isValidTarget ? '#10b981' : '#57534e'}
-                            strokeWidth={isValidTarget ? 2.4 : 1.2}
-                            filter={isValidTarget ? 'url(#valid-glow)' : undefined}
+                            fill={isValidTarget ? '#064e3b' : '#241d16'}
+                            stroke={isValidTarget ? '#10b981' : '#8a6b3e'}
+                            strokeWidth={isValidTarget ? 2.6 : 1.5}
+                            filter={
+                              isValidTarget ? 'url(#valid-glow)' : undefined
+                            }
                           />
+
+                          {/* Demanded Goods Header */}
                           <text
-                            x={21}
-                            y={14}
+                            x={MERCHANT_SPACE_WIDTH / 2}
+                            y={17}
                             textAnchor="middle"
-                            fill="#f5f5f4"
-                            fontSize={9.5}
-                            fontWeight={700}
+                            fill={isValidTarget ? '#ecfdf5' : demandColor}
+                            fontSize={demandSize}
+                            fontWeight={800}
+                            letterSpacing="0.03em"
+                            stroke="#090705"
+                            strokeWidth={2.6}
+                            paintOrder="stroke"
                           >
-                            {acceptedLabel}
+                            {demandLabel}
                           </text>
+
+                          {/* Subtle Divider */}
+                          <line
+                            x1={6}
+                            y1={22}
+                            x2={MERCHANT_SPACE_WIDTH - 6}
+                            y2={22}
+                            stroke={isValidTarget ? '#34d399' : '#5e492c'}
+                            strokeWidth={0.9}
+                            opacity={0.75}
+                          />
+
+                          {/* Merchant Bonus Label */}
                           <text
-                            x={21}
-                            y={27}
+                            x={MERCHANT_SPACE_WIDTH / 2}
+                            y={35}
                             textAnchor="middle"
-                            fill="#a8a29e"
-                            fontSize={8.5}
+                            fill={isValidTarget ? '#d1fae5' : '#f3d499'}
+                            fontSize={bonusText.length > 6 ? 9.4 : 10.6}
+                            fontWeight={800}
+                            letterSpacing="0.02em"
+                            stroke="#090705"
+                            strokeWidth={2.2}
+                            paintOrder="stroke"
                           >
-                            {formatMerchantBonus(spaceState.bonus)}
+                            {bonusText}
                           </text>
-                          {spaceState.hasBeer && (
-                            <g transform="translate(15.5, 30)">
+
+                          {/* Enlarged Merchant Bonus Beer Barrel Badge */}
+                          {spaceState.hasBeer ? (
+                            <g transform="translate(6, 40.5)">
                               <rect
-                                width={11}
-                                height={9}
-                                rx={2}
+                                width={MERCHANT_SPACE_WIDTH - 12}
+                                height={15}
+                                rx={3.5}
                                 fill="#451a03"
                                 stroke="#fbbf24"
-                                strokeWidth={0.9}
+                                strokeWidth={1.2}
                               />
                               <ellipse
-                                cx={5.5}
-                                cy={4.5}
-                                rx={3.1}
-                                ry={3.2}
+                                cx={9.5}
+                                cy={7.5}
+                                rx={3.6}
+                                ry={4.2}
                                 fill="#fbbf24"
+                                stroke="#090705"
+                                strokeWidth={0.5}
                               />
+                              <text
+                                x={31}
+                                y={10.8}
+                                textAnchor="middle"
+                                fill="#fef3c7"
+                                fontSize={9.2}
+                                fontWeight={800}
+                                letterSpacing="0.04em"
+                              >
+                                BEER
+                              </text>
                             </g>
+                          ) : (
+                            <text
+                              x={MERCHANT_SPACE_WIDTH / 2}
+                              y={51}
+                              textAnchor="middle"
+                              fill="#57534e"
+                              fontSize={8}
+                              fontWeight={700}
+                              letterSpacing="0.03em"
+                            >
+                              {accepted.length === 0 ? 'NO DEMAND' : 'USED'}
+                            </text>
                           )}
                         </g>
                       );
@@ -802,45 +1057,47 @@ export function BoardMap({
                 );
               });
 
-              const labelWidth = Math.max(66, displayName.length * 7.2 + 12);
+              const labelWidth = Math.max(76, displayName.length * 8 + 16);
 
               return (
                 <g key={city.id} transform={`translate(${city.x}, ${city.y})`}>
                   {/* Circular City Node */}
                   <circle
                     r={radius}
-                    fill="#181512"
+                    fill="#16120e"
+                    fillOpacity={0.95}
                     stroke={cityHasValidTarget ? '#10b981' : regionColor}
-                    strokeOpacity={cityHasValidTarget ? 1 : 0.78}
-                    strokeWidth={cityHasValidTarget ? 2.8 : 2}
+                    strokeOpacity={cityHasValidTarget ? 1 : 0.88}
+                    strokeWidth={cityHasValidTarget ? 3 : 2.3}
                     filter={cityHasValidTarget ? 'url(#valid-glow)' : undefined}
                   />
                   <circle
-                    r={radius - 4}
+                    r={radius - 4.5}
                     fill="none"
-                    stroke="#292524"
-                    strokeWidth={1}
+                    stroke="#3f3326"
+                    strokeWidth={1.1}
                   />
 
-                  {/* City Name Pill above circle */}
+                  {/* City Name Pill straddling top rim */}
                   <rect
                     x={-labelWidth / 2}
-                    y={-radius - 21}
+                    y={-radius - 13}
                     width={labelWidth}
-                    height={16}
-                    rx={4}
+                    height={18}
+                    rx={4.5}
                     fill="#0c0a09"
-                    fillOpacity={0.9}
-                    stroke="#292524"
-                    strokeWidth={0.8}
+                    fillOpacity={0.94}
+                    stroke="#574632"
+                    strokeWidth={1}
                   />
                   <text
                     x={0}
-                    y={-radius - 9}
+                    y={-radius}
                     textAnchor="middle"
-                    fill="#e7e5e4"
-                    fontSize={11}
-                    fontWeight={600}
+                    fill="#f5f5f4"
+                    fontSize={12}
+                    fontWeight={700}
+                    letterSpacing="0.02em"
                   >
                     {displayName}
                   </text>
@@ -870,7 +1127,7 @@ export function BoardMap({
                         : '#292524'
                       : isValidTarget
                         ? '#064e3b'
-                        : '#0c0a09';
+                        : '#120f0c';
 
                     const slotStroke = isSellSelected
                       ? '#facc15'
@@ -878,7 +1135,7 @@ export function BoardMap({
                         ? '#10b981'
                         : placed
                           ? ownerPalette!.stroke
-                          : '#44403c';
+                          : '#6b5e50';
 
                     return (
                       <g
@@ -907,11 +1164,11 @@ export function BoardMap({
                         <rect
                           width={SLOT_WIDTH}
                           height={SLOT_HEIGHT}
-                          rx={4.5}
+                          rx={5}
                           fill={slotFill}
                           stroke={slotStroke}
                           strokeWidth={
-                            isValidTarget || isSellSelected ? 2.4 : 1.5
+                            isValidTarget || isSellSelected ? 2.6 : 1.6
                           }
                           strokeDasharray={
                             placed && !placed.flipped ? '3 1.5' : undefined
@@ -923,41 +1180,41 @@ export function BoardMap({
                           <>
                             <text
                               x={SLOT_WIDTH / 2}
-                              y={9.5}
+                              y={12.2}
                               textAnchor="middle"
-                              fill="#fafaf9"
-                              fontSize={8.2}
+                              fill="#ffffff"
+                              fontSize={10}
                               fontWeight={800}
+                              stroke="#090705"
+                              strokeWidth={2.4}
+                              paintOrder="stroke"
                             >
-                              {INDUSTRY_META[placed.industryType].short}
-                              {placed.level}
+                              {SLOT_INDUSTRY_STYLE[placed.industryType].shortLabel}{' '}
+                              L{placed.level}
                             </text>
                             {placed.flipped ? (
                               <text
                                 x={SLOT_WIDTH / 2}
-                                y={19}
+                                y={25.5}
                                 textAnchor="middle"
                                 fill="#fde68a"
-                                fontSize={8}
+                                fontSize={10.5}
                                 fontWeight={800}
+                                stroke="#090705"
+                                strokeWidth={2.2}
+                                paintOrder="stroke"
                               >
-                                ★{TILE_BY_ID[placed.tileDefId]?.vp ?? ''}
+                                ★{TILE_BY_ID[placed.tileDefId]?.vp ?? ''} VP
                               </text>
                             ) : (
                               renderResourceBadge(placed)
                             )}
                           </>
                         ) : (
-                          <text
-                            x={SLOT_WIDTH / 2}
-                            y={14}
-                            textAnchor="middle"
-                            fill={isValidTarget ? '#a7f3d0' : '#78716c'}
-                            fontSize={7.2}
-                            fontWeight={700}
-                          >
-                            {formatAllowedShort(slot.allowedIndustries)}
-                          </text>
+                          renderEmptySlotLabels(
+                            slot.allowedIndustries,
+                            isValidTarget,
+                          )
                         )}
                       </g>
                     );
