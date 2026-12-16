@@ -1,17 +1,717 @@
-import { ENGINE_VERSION } from '@brass-clone/engine';
+import { useMemo, useState } from 'react';
+import {
+  CITY_BY_ID,
+  applyAction,
+  createInitialGame,
+  getLegalActions,
+  merchantSpaceKey,
+  parseTileKey,
+  sanitizeStateForPlayer,
+  tileKey,
+  type CityId,
+  type GameAction,
+  type GameState,
+  type IndustryType,
+  type SellTarget,
+} from '@brass-clone/engine';
+import { BoardMap, type ActionMode } from './components/BoardMap';
+import { GameLog, type GameLogEntry } from './components/GameLog';
+import { MarketAndEraBar } from './components/MarketAndEraBar';
+import {
+  PlayerDashboard,
+  type BuildChoicePrompt,
+} from './components/PlayerDashboard';
+import { formatActionSummary } from './uiUtils';
+
+interface TurnSnapshot {
+  state: GameState;
+  logCount: number;
+}
+
+const INITIAL_NAMES = ['Player 1', 'Player 2'];
+
+function createInitialLogs(): GameLogEntry[] {
+  return [
+    {
+      id: 1,
+      era: 'CANAL',
+      round: 1,
+      kind: 'system',
+      message:
+        'Started 2-player local hotseat game. Canal Era Round 1: each player takes 1 action.',
+    },
+  ];
+}
 
 export function App() {
+  const [gameSeed, setGameSeed] = useState(1);
+  const [gameState, setGameState] = useState<GameState>(() =>
+    createInitialGame(INITIAL_NAMES, 1),
+  );
+  const [viewingPlayerId, setViewingPlayerId] = useState<string>('player_1');
+  const [passAndPlay, setPassAndPlay] = useState<boolean>(true);
+
+  const [turnSnapshot, setTurnSnapshot] = useState<TurnSnapshot | null>(null);
+  const [prevTurnSnapshot, setPrevTurnSnapshot] = useState<TurnSnapshot | null>(
+    null,
+  );
+  const [actionsTakenThisTurn, setActionsTakenThisTurn] = useState<number>(0);
+
+  const [logs, setLogs] = useState<GameLogEntry[]>(createInitialLogs);
+  const [nextLogId, setNextLogId] = useState<number>(2);
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  // Step-by-step action selection state
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [actionMode, setActionMode] = useState<ActionMode>(null);
+  const [pendingBuildChoice, setPendingBuildChoice] =
+    useState<BuildChoicePrompt | null>(null);
+  const [pendingNetworkEdgeIds, setPendingNetworkEdgeIds] = useState<string[]>(
+    [],
+  );
+  const [pendingDevelopIndustries, setPendingDevelopIndustries] = useState<
+    IndustryType[]
+  >([]);
+  const [pendingScoutDiscardIds, setPendingScoutDiscardIds] = useState<
+    string[]
+  >([]);
+  const [pendingSales, setPendingSales] = useState<SellTarget[]>([]);
+  const [selectedSellTileKey, setSelectedSellTileKey] = useState<string | null>(
+    null,
+  );
+
+  const activePlayerId = gameState.turnOrder[gameState.currentTurnIndex];
+  const isViewingActivePlayer = viewingPlayerId === activePlayerId;
+
+  const publicState = useMemo(
+    () => sanitizeStateForPlayer(gameState, viewingPlayerId),
+    [gameState, viewingPlayerId],
+  );
+
+  const legalActions = useMemo(
+    () => getLegalActions(gameState, activePlayerId),
+    [gameState, activePlayerId],
+  );
+
+  const resetPendingInputs = () => {
+    setSelectedCardId(null);
+    setActionMode(null);
+    setPendingBuildChoice(null);
+    setPendingNetworkEdgeIds([]);
+    setPendingDevelopIndustries([]);
+    setPendingScoutDiscardIds([]);
+    setPendingSales([]);
+    setSelectedSellTileKey(null);
+  };
+
+  const clearSubSelections = () => {
+    setPendingBuildChoice(null);
+    setPendingNetworkEdgeIds([]);
+    setPendingDevelopIndustries([]);
+    setPendingScoutDiscardIds([]);
+    setPendingSales([]);
+    setSelectedSellTileKey(null);
+  };
+
+  const handleNewGame = () => {
+    const nextSeed = gameSeed + 1;
+    const fresh = createInitialGame(INITIAL_NAMES, nextSeed);
+    setGameSeed(nextSeed);
+    setGameState(fresh);
+    setViewingPlayerId(fresh.turnOrder[0]);
+    setTurnSnapshot(null);
+    setPrevTurnSnapshot(null);
+    setActionsTakenThisTurn(0);
+    setLogs(createInitialLogs());
+    setNextLogId(2);
+    setValidationError(null);
+    resetPendingInputs();
+  };
+
+  const executeAction = (action: GameAction) => {
+    try {
+      const snapshotBefore: TurnSnapshot = {
+        state: gameState,
+        logCount: logs.length,
+      };
+      const nextState = applyAction(gameState, action);
+      const actingPlayer = gameState.players.find(
+        (p) => p.id === action.playerId,
+      );
+      const summary = formatActionSummary(
+        action,
+        actingPlayer?.name ?? action.playerId,
+      );
+
+      const addedEntries: GameLogEntry[] = [
+        {
+          id: nextLogId,
+          era: gameState.era,
+          round: gameState.round,
+          playerId: action.playerId,
+          kind: 'action',
+          message: summary,
+        },
+      ];
+
+      let idCounter = nextLogId + 1;
+      if (nextState.era !== gameState.era) {
+        addedEntries.push({
+          id: idCounter++,
+          era: nextState.era,
+          round: nextState.round,
+          kind: 'system',
+          message:
+            'Canal Era ended! Level 1 tiles & canals cleared, scores tallied, Rail Era begins.',
+        });
+      } else if (nextState.round !== gameState.round) {
+        addedEntries.push({
+          id: idCounter++,
+          era: nextState.era,
+          round: nextState.round,
+          kind: 'system',
+          message: `Round ${nextState.round} started. Turn order updated by lowest money spent.`,
+        });
+      }
+
+      if (nextState.phase === 'GAME_OVER') {
+        const winnerNames = nextState.winners
+          .map(
+            (id) =>
+              nextState.players.find((p) => p.id === id)?.name ?? id,
+          )
+          .join(' & ');
+        addedEntries.push({
+          id: idCounter++,
+          era: nextState.era,
+          round: nextState.round,
+          kind: 'system',
+          message: `Game Over! Winner: ${winnerNames}.`,
+        });
+      }
+
+      const turnChanged =
+        nextState.currentTurnIndex !== gameState.currentTurnIndex ||
+        nextState.round !== gameState.round ||
+        nextState.era !== gameState.era ||
+        nextState.phase !== gameState.phase;
+
+      if (actionsTakenThisTurn === 0) {
+        if (turnChanged) {
+          setPrevTurnSnapshot(snapshotBefore);
+          setTurnSnapshot(null);
+          setActionsTakenThisTurn(0);
+        } else {
+          setTurnSnapshot(snapshotBefore);
+          setActionsTakenThisTurn(1);
+        }
+      } else if (turnChanged) {
+        setPrevTurnSnapshot(turnSnapshot ?? snapshotBefore);
+        setTurnSnapshot(null);
+        setActionsTakenThisTurn(0);
+      }
+
+      setGameState(nextState);
+      setLogs((prev) => [...prev, ...addedEntries]);
+      setNextLogId(idCounter);
+      setValidationError(null);
+      resetPendingInputs();
+
+      if (passAndPlay && nextState.phase === 'ACTIVE') {
+        setViewingPlayerId(nextState.turnOrder[nextState.currentTurnIndex]);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Illegal action attempted.';
+      setValidationError(msg);
+    }
+  };
+
+  const handleUndo = () => {
+    const targetSnapshot =
+      actionsTakenThisTurn > 0 && turnSnapshot
+        ? turnSnapshot
+        : prevTurnSnapshot;
+
+    if (!targetSnapshot) return;
+
+    setGameState(targetSnapshot.state);
+    setLogs((prev) => prev.slice(0, targetSnapshot.logCount));
+    setTurnSnapshot(null);
+    if (actionsTakenThisTurn === 0) {
+      setPrevTurnSnapshot(null);
+    }
+    setActionsTakenThisTurn(0);
+    setValidationError(null);
+    resetPendingInputs();
+
+    if (passAndPlay) {
+      setViewingPlayerId(
+        targetSnapshot.state.turnOrder[targetSnapshot.state.currentTurnIndex],
+      );
+    }
+  };
+
+  const canUndo =
+    (actionsTakenThisTurn > 0 && turnSnapshot !== null) ||
+    prevTurnSnapshot !== null;
+
+  const legalForSelectedCard = useMemo(() => {
+    if (!selectedCardId) return [];
+    return legalActions.filter((a) => a.cardId === selectedCardId);
+  }, [legalActions, selectedCardId]);
+
+  const legalActionCountsByType = useMemo(() => {
+    const counts: Record<Exclude<ActionMode, null>, number> = {
+      BUILD: 0,
+      NETWORK: 0,
+      DEVELOP: 0,
+      SELL: 0,
+      LOAN: 0,
+      SCOUT: 0,
+      PASS: 0,
+    };
+    for (const act of legalForSelectedCard) {
+      counts[act.type] += 1;
+    }
+    return counts;
+  }, [legalForSelectedCard]);
+
+  // Board Highlight Sets
+  const validBuildSlotKeys = useMemo(() => {
+    const keys = new Set<string>();
+    if (actionMode !== 'BUILD' || !selectedCardId) return keys;
+    for (const act of legalForSelectedCard) {
+      if (act.type === 'BUILD') {
+        keys.add(tileKey(act.cityId, act.slotIndex));
+      }
+    }
+    return keys;
+  }, [actionMode, selectedCardId, legalForSelectedCard]);
+
+  const validNetworkEdgeIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (actionMode !== 'NETWORK' || !selectedCardId) return ids;
+    for (const act of legalForSelectedCard) {
+      if (act.type !== 'NETWORK') continue;
+      if (pendingNetworkEdgeIds.length === 0) {
+        ids.add(act.edgeIds[0]);
+      } else if (pendingNetworkEdgeIds.length === 1 && act.edgeIds.length === 2) {
+        const first = pendingNetworkEdgeIds[0];
+        if (act.edgeIds[0] === first) ids.add(act.edgeIds[1]);
+        else if (act.edgeIds[1] === first) ids.add(act.edgeIds[0]);
+      }
+    }
+    return ids;
+  }, [actionMode, selectedCardId, legalForSelectedCard, pendingNetworkEdgeIds]);
+
+  const canConfirmSingleRail = useMemo(() => {
+    if (
+      actionMode !== 'NETWORK' ||
+      !selectedCardId ||
+      pendingNetworkEdgeIds.length !== 1
+    ) {
+      return false;
+    }
+    return legalForSelectedCard.some(
+      (act) =>
+        act.type === 'NETWORK' &&
+        act.edgeIds.length === 1 &&
+        act.edgeIds[0] === pendingNetworkEdgeIds[0],
+    );
+  }, [actionMode, selectedCardId, pendingNetworkEdgeIds, legalForSelectedCard]);
+
+  const validSellTileKeys = useMemo(() => {
+    const keys = new Set<string>();
+    if (actionMode !== 'SELL' || !selectedCardId) return keys;
+    const queuedKeys = new Set(
+      pendingSales.map((s) => tileKey(s.cityId, s.slotIndex)),
+    );
+    for (const act of legalForSelectedCard) {
+      if (act.type !== 'SELL') continue;
+      for (const s of act.sales) {
+        const k = tileKey(s.cityId, s.slotIndex);
+        if (!queuedKeys.has(k)) keys.add(k);
+      }
+    }
+    return keys;
+  }, [actionMode, selectedCardId, legalForSelectedCard, pendingSales]);
+
+  const validMerchantSpaceKeys = useMemo(() => {
+    const keys = new Set<string>();
+    if (actionMode !== 'SELL' || !selectedCardId || !selectedSellTileKey) {
+      return keys;
+    }
+    const { cityId, slotIndex } = parseTileKey(selectedSellTileKey);
+    for (const act of legalForSelectedCard) {
+      if (act.type !== 'SELL') continue;
+      for (const s of act.sales) {
+        if (s.cityId === cityId && s.slotIndex === slotIndex) {
+          keys.add(merchantSpaceKey(s.merchantId, s.spaceIndex));
+        }
+      }
+    }
+    return keys;
+  }, [actionMode, selectedCardId, selectedSellTileKey, legalForSelectedCard]);
+
+  // Handlers
+  const handleSelectCard = (cardId: string) => {
+    setValidationError(null);
+    if (actionMode === 'SCOUT' && selectedCardId && selectedCardId !== cardId) {
+      const card = publicState.viewer.hand.find((c) => c.id === cardId);
+      if (
+        card &&
+        (card.kind === 'WILD_LOCATION' || card.kind === 'WILD_INDUSTRY')
+      ) {
+        setValidationError('Cannot discard wild cards during SCOUT.');
+        return;
+      }
+      setPendingScoutDiscardIds((prev) => {
+        if (prev.includes(cardId)) return prev.filter((id) => id !== cardId);
+        if (prev.length >= 2) return [prev[1], cardId];
+        return [...prev, cardId];
+      });
+      return;
+    }
+
+    if (selectedCardId === cardId) {
+      resetPendingInputs();
+    } else {
+      setSelectedCardId(cardId);
+      clearSubSelections();
+    }
+  };
+
+  const handleSelectActionMode = (mode: Exclude<ActionMode, null>) => {
+    if (!selectedCardId) {
+      setValidationError('Select a card from your hand first (Step 1).');
+      return;
+    }
+    setValidationError(null);
+    clearSubSelections();
+
+    if (mode === 'PASS') {
+      executeAction({
+        type: 'PASS',
+        playerId: activePlayerId,
+        cardId: selectedCardId,
+      });
+      return;
+    }
+
+    if (mode === 'LOAN') {
+      executeAction({
+        type: 'LOAN',
+        playerId: activePlayerId,
+        cardId: selectedCardId,
+      });
+      return;
+    }
+
+    setActionMode((prev) => (prev === mode ? null : mode));
+  };
+
+  const handleSlotClick = (cityId: CityId, slotIndex: number) => {
+    if (!selectedCardId || !isViewingActivePlayer) return;
+
+    if (actionMode === 'BUILD') {
+      const matches = legalForSelectedCard.filter(
+        (act): act is Extract<GameAction, { type: 'BUILD' }> =>
+          act.type === 'BUILD' &&
+          act.cityId === cityId &&
+          act.slotIndex === slotIndex,
+      );
+
+      if (matches.length === 1) {
+        executeAction(matches[0]);
+      } else if (matches.length > 1) {
+        setPendingBuildChoice({
+          cityId,
+          slotIndex,
+          options: matches.map((m) => m.industryType),
+        });
+      } else {
+        // Attempt build with first allowed industry on that slot to surface exact engine validation error
+        const fallbackInd =
+          CITY_BY_ID[cityId]?.slots[slotIndex]?.allowedIndustries[0] ??
+          'COTTON_MILL';
+        executeAction({
+          type: 'BUILD',
+          playerId: activePlayerId,
+          cardId: selectedCardId,
+          cityId,
+          slotIndex,
+          industryType: fallbackInd,
+        });
+      }
+      return;
+    }
+
+    if (actionMode === 'SELL') {
+      const sKey = tileKey(cityId, slotIndex);
+      if (!validSellTileKeys.has(sKey)) {
+        setValidationError(
+          `Cannot sell tile at ${CITY_BY_ID[cityId]?.name ?? cityId}: ensure it is yours, unflipped, sellable, and connected to an accepting merchant with beer available.`,
+        );
+        return;
+      }
+      setValidationError(null);
+      setSelectedSellTileKey((prev) => (prev === sKey ? null : sKey));
+    }
+  };
+
+  const handleEdgeClick = (edgeId: string) => {
+    if (!selectedCardId || actionMode !== 'NETWORK' || !isViewingActivePlayer) {
+      return;
+    }
+
+    if (gameState.era === 'CANAL') {
+      executeAction({
+        type: 'NETWORK',
+        playerId: activePlayerId,
+        cardId: selectedCardId,
+        edgeIds: [edgeId],
+      });
+      return;
+    }
+
+    // RAIL era: 1st or 2nd link
+    if (pendingNetworkEdgeIds.length === 0) {
+      if (!validNetworkEdgeIds.has(edgeId)) {
+        // Trigger exact engine validation error
+        executeAction({
+          type: 'NETWORK',
+          playerId: activePlayerId,
+          cardId: selectedCardId,
+          edgeIds: [edgeId],
+        });
+        return;
+      }
+      setValidationError(null);
+      setPendingNetworkEdgeIds([edgeId]);
+      return;
+    }
+
+    if (pendingNetworkEdgeIds[0] === edgeId) {
+      setPendingNetworkEdgeIds([]);
+      return;
+    }
+
+    executeAction({
+      type: 'NETWORK',
+      playerId: activePlayerId,
+      cardId: selectedCardId,
+      edgeIds: [pendingNetworkEdgeIds[0], edgeId],
+    });
+  };
+
+  const handleMerchantSpaceClick = (merchantId: CityId, spaceIndex: number) => {
+    if (
+      !selectedCardId ||
+      actionMode !== 'SELL' ||
+      !selectedSellTileKey ||
+      !isViewingActivePlayer
+    ) {
+      return;
+    }
+    const { cityId, slotIndex } = parseTileKey(selectedSellTileKey);
+    const candidateTarget: SellTarget = {
+      cityId,
+      slotIndex,
+      merchantId,
+      spaceIndex,
+    };
+
+    const nextSales = [...pendingSales, candidateTarget];
+    const mKey = merchantSpaceKey(merchantId, spaceIndex);
+    if (!validMerchantSpaceKeys.has(mKey)) {
+      executeAction({
+        type: 'SELL',
+        playerId: activePlayerId,
+        cardId: selectedCardId,
+        sales: nextSales,
+      });
+      return;
+    }
+
+    setValidationError(null);
+    setPendingSales(nextSales);
+    setSelectedSellTileKey(null);
+  };
+
+  const handleToggleDevelopIndustry = (industryType: IndustryType) => {
+    setValidationError(null);
+    setPendingDevelopIndustries((prev) => {
+      if (prev.length >= 2) {
+        return [prev[1], industryType];
+      }
+      return [...prev, industryType];
+    });
+  };
+
+  const handleConfirmDevelop = () => {
+    if (!selectedCardId || pendingDevelopIndustries.length === 0) return;
+    const industries =
+      pendingDevelopIndustries.length === 1
+        ? ([pendingDevelopIndustries[0]] as [IndustryType])
+        : ([pendingDevelopIndustries[0], pendingDevelopIndustries[1]] as [
+            IndustryType,
+            IndustryType,
+          ]);
+    executeAction({
+      type: 'DEVELOP',
+      playerId: activePlayerId,
+      cardId: selectedCardId,
+      industries,
+    });
+  };
+
+  const handleConfirmScout = () => {
+    if (!selectedCardId || pendingScoutDiscardIds.length !== 2) return;
+    executeAction({
+      type: 'SCOUT',
+      playerId: activePlayerId,
+      cardId: selectedCardId,
+      discardCardIds: [pendingScoutDiscardIds[0], pendingScoutDiscardIds[1]],
+    });
+  };
+
+  const handleSwitchSeat = () => {
+    const currentIdx = gameState.players.findIndex(
+      (p) => p.id === viewingPlayerId,
+    );
+    const nextIdx = (currentIdx + 1) % gameState.players.length;
+    setViewingPlayerId(gameState.players[nextIdx].id);
+    resetPendingInputs();
+    setValidationError(null);
+  };
+
   return (
-    <main className="flex min-h-screen items-center justify-center bg-stone-950 text-stone-100">
-      <div className="rounded-xl border border-stone-800 bg-stone-900 px-8 py-6 text-center shadow-lg">
-        <h1 className="text-2xl font-bold tracking-tight text-amber-400">
-          Brass Clone
-        </h1>
-        <p className="mt-2 text-sm text-stone-400">
-          Engine v{ENGINE_VERSION}
-        </p>
-      </div>
-    </main>
+    <div className="flex min-h-screen flex-col bg-stone-950 text-stone-100">
+      <MarketAndEraBar publicState={publicState} onNewGame={handleNewGame} />
+
+      {gameState.phase === 'GAME_OVER' && (
+        <div className="mx-auto mt-3 w-full max-w-[1680px] px-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/60 bg-amber-950/50 px-5 py-3 shadow-lg">
+            <div>
+              <h2 className="text-base font-bold text-amber-300">
+                Final Scoring Complete —{' '}
+                {gameState.winners
+                  .map(
+                    (id) =>
+                      gameState.players.find((p) => p.id === id)?.name ?? id,
+                  )
+                  .join(' & ')}{' '}
+                Win{gameState.winners.length > 1 ? '' : 's'}!
+              </h2>
+              <p className="text-xs text-stone-300">
+                {gameState.players
+                  .map((p) => `${p.name}: ${p.vp} VP (£${p.money})`)
+                  .join(' • ')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleNewGame}
+              className="rounded-lg border border-amber-400 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/30"
+            >
+              Play Again
+            </button>
+          </div>
+        </div>
+      )}
+
+      <main className="mx-auto flex w-full max-w-[1680px] flex-1 flex-col gap-3 p-4">
+        {/* Main Board + Side Log */}
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+          <div className="lg:col-span-9">
+            <BoardMap
+              publicState={publicState}
+              actionMode={actionMode}
+              validBuildSlotKeys={validBuildSlotKeys}
+              validNetworkEdgeIds={validNetworkEdgeIds}
+              pendingNetworkEdgeIds={pendingNetworkEdgeIds}
+              validSellTileKeys={validSellTileKeys}
+              selectedSellTileKey={selectedSellTileKey}
+              validMerchantSpaceKeys={validMerchantSpaceKeys}
+              onSlotClick={handleSlotClick}
+              onEdgeClick={handleEdgeClick}
+              onMerchantSpaceClick={handleMerchantSpaceClick}
+            />
+          </div>
+          <div className="lg:col-span-3">
+            <GameLog
+              entries={logs}
+              validationError={validationError}
+              onDismissError={() => setValidationError(null)}
+            />
+          </div>
+        </div>
+
+        {/* Bottom Player Dashboard */}
+        <PlayerDashboard
+          publicState={publicState}
+          isViewingActivePlayer={isViewingActivePlayer}
+          passAndPlay={passAndPlay}
+          canUndo={canUndo}
+          selectedCardId={selectedCardId}
+          actionMode={actionMode}
+          pendingBuildChoice={pendingBuildChoice}
+          pendingNetworkEdgeIds={pendingNetworkEdgeIds}
+          canConfirmSingleRail={canConfirmSingleRail}
+          pendingDevelopIndustries={pendingDevelopIndustries}
+          pendingScoutDiscardIds={pendingScoutDiscardIds}
+          pendingSales={pendingSales}
+          selectedSellTileKey={selectedSellTileKey}
+          legalActionCountsByType={legalActionCountsByType}
+          onSelectCard={handleSelectCard}
+          onSelectActionMode={handleSelectActionMode}
+          onConfirmBuildChoice={(ind) => {
+            if (!selectedCardId || !pendingBuildChoice) return;
+            executeAction({
+              type: 'BUILD',
+              playerId: activePlayerId,
+              cardId: selectedCardId,
+              cityId: pendingBuildChoice.cityId,
+              slotIndex: pendingBuildChoice.slotIndex,
+              industryType: ind,
+            });
+          }}
+          onConfirmSingleRail={() => {
+            if (!selectedCardId || pendingNetworkEdgeIds.length !== 1) return;
+            executeAction({
+              type: 'NETWORK',
+              playerId: activePlayerId,
+              cardId: selectedCardId,
+              edgeIds: [pendingNetworkEdgeIds[0]],
+            });
+          }}
+          onCancelPendingNetwork={() => setPendingNetworkEdgeIds([])}
+          onToggleDevelopIndustry={handleToggleDevelopIndustry}
+          onConfirmDevelop={handleConfirmDevelop}
+          onConfirmScout={handleConfirmScout}
+          onConfirmSell={() => {
+            if (!selectedCardId || pendingSales.length === 0) return;
+            executeAction({
+              type: 'SELL',
+              playerId: activePlayerId,
+              cardId: selectedCardId,
+              sales: pendingSales,
+            });
+          }}
+          onClearPendingSell={() => {
+            setPendingSales([]);
+            setSelectedSellTileKey(null);
+          }}
+          onUndo={handleUndo}
+          onSwitchSeat={handleSwitchSeat}
+          onTogglePassAndPlay={() => setPassAndPlay((p) => !p)}
+          onJumpToActivePlayer={() => {
+            setViewingPlayerId(activePlayerId);
+            resetPendingInputs();
+          }}
+        />
+      </main>
+    </div>
   );
 }
 
