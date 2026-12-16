@@ -393,7 +393,7 @@ export function BoardMap({
       <div className="relative flex-1 overflow-hidden bg-radial from-stone-900 via-stone-950 to-stone-950 p-2">
         {/* Floating Resource Consumption Preview Overlay */}
         {actionPreview && (
-          <div className="pointer-events-none absolute top-3 left-3 z-20 max-w-sm rounded-xl border border-emerald-500/50 bg-stone-950/92 px-3.5 py-2.5 text-xs shadow-2xl backdrop-blur-sm">
+          <div className="pointer-events-none absolute top-3 left-3 z-20 max-w-sm select-none rounded-xl border border-emerald-500/50 bg-stone-950/92 px-3.5 py-2.5 text-xs shadow-2xl backdrop-blur-sm">
             <div className="flex items-center justify-between gap-2">
               <span className="font-bold text-emerald-200">
                 {actionPreview.title}
@@ -507,24 +507,34 @@ export function BoardMap({
                   onClick={() => {
                     if (canClick) onEdgeClick(edge.id);
                   }}
-                  onMouseEnter={() => {
+                  onPointerEnter={() => {
                     if (canClick) onHoverEdge?.(edge.id);
                   }}
-                  onMouseLeave={() => {
+                  onPointerLeave={() => {
                     if (canClick) onHoverEdge?.(null);
                   }}
                   className={canClick ? 'cursor-pointer' : undefined}
                 >
                   {/* Wide transparent hit area for easy route clicking/hovering */}
                   {canClick && (
-                    <line
-                      x1={cityA.x}
-                      y1={cityA.y}
-                      x2={cityB.x}
-                      y2={cityB.y}
-                      stroke="transparent"
-                      strokeWidth={26}
-                    />
+                    <>
+                      <line
+                        x1={cityA.x}
+                        y1={cityA.y}
+                        x2={cityB.x}
+                        y2={cityB.y}
+                        stroke="transparent"
+                        strokeWidth={30}
+                      />
+                      <rect
+                        x={mid.x - 30}
+                        y={mid.y - 13}
+                        width={60}
+                        height={26}
+                        rx={12}
+                        fill="transparent"
+                      />
+                    </>
                   )}
 
                   {/* Glow halo for valid network targets */}
@@ -538,6 +548,7 @@ export function BoardMap({
                       strokeWidth={13}
                       strokeOpacity={0.36}
                       filter="url(#valid-glow)"
+                      pointerEvents="none"
                     />
                   )}
 
@@ -722,7 +733,10 @@ export function BoardMap({
                       />
                       {(isValidTarget || isPending) &&
                         actionMode !== 'NETWORK' && (
-                          <g transform={`translate(${mid.x}, ${mid.y})`}>
+                          <g
+                            transform={`translate(${mid.x}, ${mid.y})`}
+                            pointerEvents="none"
+                          >
                             <circle
                               r={7}
                               fill={isPending ? '#facc15' : '#10b981'}
@@ -942,7 +956,7 @@ export function BoardMap({
                               onMerchantSpaceClick(city.id, spaceIndex);
                             }
                           }}
-                          onMouseEnter={() => {
+                          onPointerEnter={() => {
                             if (isClickable) {
                               onHoverMerchantSpace?.({
                                 merchantId: city.id,
@@ -950,7 +964,7 @@ export function BoardMap({
                               });
                             }
                           }}
-                          onMouseLeave={() => {
+                          onPointerLeave={() => {
                             if (isClickable) {
                               onHoverMerchantSpace?.(null);
                             }
@@ -1168,7 +1182,7 @@ export function BoardMap({
                             onSlotClick(city.id, slot.index);
                           }
                         }}
-                        onMouseEnter={() => {
+                        onPointerEnter={() => {
                           if (isValidTarget) {
                             onHoverSlot?.({
                               cityId: city.id,
@@ -1176,7 +1190,7 @@ export function BoardMap({
                             });
                           }
                         }}
-                        onMouseLeave={() => {
+                        onPointerLeave={() => {
                           if (isValidTarget) {
                             onHoverSlot?.(null);
                           }
@@ -1246,9 +1260,9 @@ export function BoardMap({
             })}
           </g>
 
-          {/* Live +X VP Route Preview Badges (shown only during NETWORK mode) */}
+          {/* Live +X VP Route Preview Badges (shown only during NETWORK mode; pointerEvents="none" so route hit-area handles clicks without flicker) */}
           {actionMode === 'NETWORK' && (
-            <g>
+            <g pointerEvents="none">
               {ROUTE_EDGES.map((edge) => {
                 const isAvailableInEra = edge.eras.includes(era);
                 const ownerId = activeBuiltLinks[edge.id];
@@ -1268,10 +1282,7 @@ export function BoardMap({
                   <g
                     key={`vp-${edge.id}`}
                     transform={`translate(${mid.x}, ${mid.y})`}
-                    onClick={() => onEdgeClick(edge.id)}
-                    onMouseEnter={() => onHoverEdge?.(edge.id)}
-                    onMouseLeave={() => onHoverEdge?.(null)}
-                    className="cursor-pointer"
+                    pointerEvents="none"
                   >
                     <rect
                       x={-pillWidth / 2}

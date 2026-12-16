@@ -122,6 +122,10 @@ function formatActionSummary(action: GameAction, playerName: string): string {
       return `${playerName} scouted Wild Location & Wild Industry cards.`;
     case 'PASS':
       return `${playerName} passed.`;
+    case 'FREE_DEVELOP':
+      return action.industryType
+        ? `${playerName} used Gloucester's Free Develop on ${action.industryType}.`
+        : `${playerName} skipped Gloucester's Free Develop.`;
   }
 }
 
@@ -155,6 +159,9 @@ export class RoomManager {
         if (room.gameState) {
           if (!room.gameState.eraSummaries) {
             room.gameState.eraSummaries = [];
+          }
+          if (room.gameState.pendingFreeDevelop === undefined) {
+            room.gameState.pendingFreeDevelop = null;
           }
           room.gameState.players = room.gameState.players.map((p, idx) => ({
             ...p,

@@ -190,5 +190,9 @@ export function formatActionSummary(
       return `${playerName} scouted Wild Location & Wild Industry cards.`;
     case 'PASS':
       return `${playerName} passed.`;
+    case 'FREE_DEVELOP':
+      return action.industryType
+        ? `${playerName} used Gloucester's Free Develop on ${INDUSTRY_META[action.industryType].label}.`
+        : `${playerName} skipped Gloucester's Free Develop.`;
   }
 }

@@ -83,8 +83,8 @@ function MarketWidget({ title, accent, track }: MarketWidgetProps) {
             <button
               key={price}
               type="button"
-              onMouseEnter={() => setHoveredSlot(idx)}
-              onMouseLeave={() => setHoveredSlot(null)}
+              onPointerEnter={() => setHoveredSlot(idx)}
+              onPointerLeave={() => setHoveredSlot(null)}
               title={`${title} £${price} slot: ${cubes}/${track.maxPerSlot} cubes`}
               className={`flex flex-col items-center gap-1 rounded px-1 py-0.5 transition ${
                 isBuyTarget

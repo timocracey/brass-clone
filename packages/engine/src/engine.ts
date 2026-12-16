@@ -195,6 +195,7 @@ export function createInitialGame(
     coalMarket: createInitialCoalMarket(),
     ironMarket: createInitialIronMarket(),
     eraSummaries: [],
+    pendingFreeDevelop: null,
     winners: [],
   };
 }
@@ -664,10 +665,18 @@ function tryExecuteDevelop(
   };
 }
 
+function hasDevelopableTile(player: PlayerState): boolean {
+  return ALL_INDUSTRY_TYPES.some((ind) => {
+    const lowest = getLowestTileOnMat(player, ind);
+    return lowest !== undefined && !lowest.cannotDevelop;
+  });
+}
+
 function applyMerchantBonus(
   state: GameState,
   playerId: string,
   bonus: MerchantBonus,
+  merchantId: CityId,
   freeDevelopIndustry?: IndustryType,
 ): GameState {
   if (bonus === 'MONEY_5') {
@@ -707,24 +716,42 @@ function applyMerchantBonus(
     };
   }
 
-  // FREE_DEVELOP: develop requested or first eligible tile on mat (no iron cost)
+  // FREE_DEVELOP: if an explicit industry was requested inline, apply immediately;
+  // otherwise pause in pendingFreeDevelop (CHOOSE_FREE_DEVELOP) so the player can choose.
   const player = getPlayer(state, playerId);
-  const candidates = freeDevelopIndustry
-    ? [freeDevelopIndustry]
-    : ALL_INDUSTRY_TYPES;
-
-  for (const ind of candidates) {
-    const lowest = getLowestTileOnMat(player, ind);
+  if (freeDevelopIndustry) {
+    const lowest = getLowestTileOnMat(player, freeDevelopIndustry);
     if (lowest && !lowest.cannotDevelop) {
-      const { player: updatedP } = removeLowestTileFromMat(player, ind);
+      const { player: updatedP } = removeLowestTileFromMat(
+        player,
+        freeDevelopIndustry,
+      );
       return {
         ...state,
         players: updatePlayer(state.players, playerId, () => updatedP),
       };
     }
+    return state;
   }
 
-  return state;
+  if (!hasDevelopableTile(player)) {
+    return state;
+  }
+
+  const prevRemaining =
+    state.pendingFreeDevelop && state.pendingFreeDevelop.playerId === playerId
+      ? state.pendingFreeDevelop.remaining
+      : 0;
+
+  return {
+    ...state,
+    pendingFreeDevelop: {
+      kind: 'CHOOSE_FREE_DEVELOP',
+      playerId,
+      remaining: prevRemaining + 1,
+      merchantId,
+    },
+  };
 }
 
 function tryExecuteSell(
@@ -807,6 +834,7 @@ function tryExecuteSell(
           workingState,
           playerId,
           bonus,
+          sale.merchantId,
           sale.freeDevelopIndustry,
         );
       }
@@ -1274,6 +1302,65 @@ function advanceTurn(state: GameState, activePlayerId: string): GameState {
   return endRoundAndMaybeEra(state);
 }
 
+function tryExecuteFreeDevelop(
+  state: GameState,
+  action: Extract<GameAction, { type: 'FREE_DEVELOP' }>,
+): { ok: true; state: GameState } | { ok: false; reason: string } {
+  const pending = state.pendingFreeDevelop;
+  if (!pending) {
+    return { ok: false, reason: 'No pending Free Develop bonus to resolve' };
+  }
+  if (pending.playerId !== action.playerId) {
+    return {
+      ok: false,
+      reason: `Free Develop bonus belongs to ${pending.playerId}`,
+    };
+  }
+
+  if (action.industryType === null) {
+    return {
+      ok: true,
+      state: {
+        ...state,
+        pendingFreeDevelop: null,
+      },
+    };
+  }
+
+  const player = getPlayer(state, action.playerId);
+  const lowest = getLowestTileOnMat(player, action.industryType);
+  if (!lowest) {
+    return {
+      ok: false,
+      reason: `No ${action.industryType} tiles remaining on mat to develop`,
+    };
+  }
+  if (lowest.cannotDevelop) {
+    return {
+      ok: false,
+      reason: `Tile ${lowest.id} cannot be removed by Free Develop`,
+    };
+  }
+
+  const { player: updatedP } = removeLowestTileFromMat(
+    player,
+    action.industryType,
+  );
+  const nextRemaining = pending.remaining - 1;
+  const keepPending = nextRemaining > 0 && hasDevelopableTile(updatedP);
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      players: updatePlayer(state.players, action.playerId, () => updatedP),
+      pendingFreeDevelop: keepPending
+        ? { ...pending, remaining: nextRemaining }
+        : null,
+    },
+  };
+}
+
 export function applyAction(state: GameState, action: GameAction): GameState {
   if (state.phase !== 'ACTIVE') {
     throw new Error('Cannot apply action: game is already over.');
@@ -1283,6 +1370,29 @@ export function applyAction(state: GameState, action: GameAction): GameState {
   if (action.playerId !== currentPlayerId) {
     throw new Error(
       `Not ${action.playerId}'s turn (expected ${currentPlayerId}).`,
+    );
+  }
+
+  // Handle pending CHOOSE_FREE_DEVELOP sub-state before any normal turn actions
+  if (state.pendingFreeDevelop) {
+    if (action.type !== 'FREE_DEVELOP') {
+      throw new Error(
+        'Must resolve pending Gloucester Free Develop bonus before taking another action.',
+      );
+    }
+    const freeRes = tryExecuteFreeDevelop(state, action);
+    if (!freeRes.ok) {
+      throw new Error(`Illegal FREE_DEVELOP action: ${freeRes.reason}`);
+    }
+    if (freeRes.state.pendingFreeDevelop) {
+      return freeRes.state;
+    }
+    return advanceTurn(freeRes.state, action.playerId);
+  }
+
+  if (action.type === 'FREE_DEVELOP') {
+    throw new Error(
+      'Illegal FREE_DEVELOP action: No pending Free Develop bonus to resolve.',
     );
   }
 
@@ -1327,6 +1437,12 @@ export function applyAction(state: GameState, action: GameAction): GameState {
     action.playerId,
     action.cardId,
   );
+
+  // Pause turn progression if a merchant FREE_DEVELOP bonus was triggered
+  if (afterDiscard.pendingFreeDevelop) {
+    return afterDiscard;
+  }
+
   return advanceTurn(afterDiscard, action.playerId);
 }
 
@@ -1338,6 +1454,28 @@ export function getLegalActions(
   if (state.turnOrder[state.currentTurnIndex] !== playerId) return [];
 
   const player = getPlayer(state, playerId);
+
+  if (state.pendingFreeDevelop) {
+    if (state.pendingFreeDevelop.playerId !== playerId) return [];
+    const freeActions: GameAction[] = [];
+    for (const industryType of ALL_INDUSTRY_TYPES) {
+      const lowest = getLowestTileOnMat(player, industryType);
+      if (lowest && !lowest.cannotDevelop) {
+        freeActions.push({
+          type: 'FREE_DEVELOP',
+          playerId,
+          industryType,
+        });
+      }
+    }
+    freeActions.push({
+      type: 'FREE_DEVELOP',
+      playerId,
+      industryType: null,
+    });
+    return freeActions;
+  }
+
   if (player.hand.length === 0) return [];
 
   const actions: GameAction[] = [];
@@ -1629,6 +1767,7 @@ export function sanitizeStateForPlayer(
     coalMarket: state.coalMarket,
     ironMarket: state.ironMarket,
     eraSummaries: state.eraSummaries ?? [],
+    pendingFreeDevelop: state.pendingFreeDevelop ?? null,
     winners: state.winners,
   };
 }

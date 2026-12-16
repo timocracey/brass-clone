@@ -262,6 +262,38 @@ function evaluateCandidateMove(
 
     case 'SELL': {
       score += action.sales.length * 3.5;
+      if (nextState.pendingFreeDevelop) {
+        score += 5.5;
+      }
+      break;
+    }
+
+    case 'FREE_DEVELOP': {
+      if (action.industryType === null) {
+        score -= 10.0;
+      } else {
+        const removed = prevPlayer.mat[action.industryType][0];
+        score += 5.0;
+        if (removed?.level === 1 && era === 'CANAL') {
+          score += 6.5;
+        }
+        if (
+          action.industryType === 'POTTERY' &&
+          (removed?.level === 2 || removed?.level === 4)
+        ) {
+          score += 5.5;
+        } else if (
+          action.industryType === 'COTTON_MILL' ||
+          action.industryType === 'MANUFACTURER'
+        ) {
+          score += 2.5;
+        } else if (
+          action.industryType === 'COAL_MINE' ||
+          action.industryType === 'IRON_WORKS'
+        ) {
+          score += 2.0;
+        }
+      }
       break;
     }
 

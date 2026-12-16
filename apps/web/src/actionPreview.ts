@@ -505,7 +505,9 @@ export function previewCardOpportunities(
   card: Card,
   legalActions: GameAction[],
 ): ActionPreview {
-  const cardActions = legalActions.filter((a) => a.cardId === card.id);
+  const cardActions = legalActions.filter(
+    (a) => 'cardId' in a && a.cardId === card.id,
+  );
   const buildActions = cardActions.filter(
     (a): a is Extract<GameAction, { type: 'BUILD' }> => a.type === 'BUILD',
   );

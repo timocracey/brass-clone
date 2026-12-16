@@ -207,6 +207,13 @@ export interface EraScoreSummary {
   removedLinksCount: number;
 }
 
+export interface PendingFreeDevelop {
+  kind: 'CHOOSE_FREE_DEVELOP';
+  playerId: string;
+  remaining: number;
+  merchantId: CityId;
+}
+
 export interface GameState {
   seed: number;
   era: Era;
@@ -228,6 +235,7 @@ export interface GameState {
   coalMarket: MarketTrack;
   ironMarket: MarketTrack;
   eraSummaries: EraScoreSummary[];
+  pendingFreeDevelop: PendingFreeDevelop | null;
   winners: string[];
 }
 
@@ -287,6 +295,11 @@ export type GameAction =
       type: 'PASS';
       playerId: string;
       cardId: string;
+    }
+  | {
+      type: 'FREE_DEVELOP';
+      playerId: string;
+      industryType: IndustryType | null;
     };
 
 export interface PublicOpponentState {
@@ -322,5 +335,6 @@ export interface PublicGameState {
   coalMarket: MarketTrack;
   ironMarket: MarketTrack;
   eraSummaries: EraScoreSummary[];
+  pendingFreeDevelop: PendingFreeDevelop | null;
   winners: string[];
 }

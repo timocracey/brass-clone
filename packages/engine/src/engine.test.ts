@@ -1489,3 +1489,290 @@ describe('2, 3, and 4 player scaling setup', () => {
     expect(state.players.every((p) => p.hand.length === 8)).toBe(true);
   });
 });
+
+describe('External Merchant Beer Bonuses & Gloucester Free Develop', () => {
+  it('triggers CHOOSE_FREE_DEVELOP on Gloucester merchant beer consumption and develops chosen tile at zero iron/action cost', () => {
+    let state = createInitialGame(['Alice', 'Bob'], 501, {
+      randomizeTurnOrder: false,
+    });
+    // Round 2 (2 actions per turn) so we can verify Free Develop consumes 0 extra actions
+    state.round = 2;
+    state.actionsRemainingThisTurn = 2;
+
+    const gloucKey = merchantSpaceKey('GLOUCESTER', 0);
+    state.merchantSpaces[gloucKey] = {
+      merchantId: 'GLOUCESTER',
+      spaceIndex: 0,
+      tile: {
+        id: 'MERCHANT_GLOUC_TEST',
+        minPlayers: 2,
+        acceptedIndustries: ['COTTON_MILL'],
+      },
+      hasBeer: true,
+      bonus: 'FREE_DEVELOP',
+    };
+
+    state.boardTiles[tileKey('WORCESTER', 0)] = {
+      tileDefId: 'COTTON_MILL_1',
+      ownerId: 'player_1',
+      industryType: 'COTTON_MILL',
+      level: 1,
+      flipped: false,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 0,
+      builtEra: 'CANAL',
+    };
+    state.builtLinks.CANAL['WORCESTER-GLOUCESTER'] = 'player_1';
+
+    const prevIronMarket = [...state.ironMarket.cubesPerSlot];
+    const prevMoney = state.players[0].money;
+    const prevCottonCount = state.players[0].mat.COTTON_MILL.length;
+    const prevHandLen = state.players[0].hand.length;
+
+    // Step 1: SELL to Gloucester consuming Merchant Beer -> pauses in CHOOSE_FREE_DEVELOP
+    state = applyAction(state, {
+      type: 'SELL',
+      playerId: 'player_1',
+      cardId: state.players[0].hand[0].id,
+      sales: [
+        {
+          cityId: 'WORCESTER',
+          slotIndex: 0,
+          merchantId: 'GLOUCESTER',
+          spaceIndex: 0,
+        },
+      ],
+    });
+
+    expect(state.merchantSpaces[gloucKey].hasBeer).toBe(false);
+    expect(state.boardTiles[tileKey('WORCESTER', 0)].flipped).toBe(true);
+    expect(state.pendingFreeDevelop).toEqual({
+      kind: 'CHOOSE_FREE_DEVELOP',
+      playerId: 'player_1',
+      remaining: 1,
+      merchantId: 'GLOUCESTER',
+    });
+    expect(state.turnOrder[state.currentTurnIndex]).toBe('player_1');
+    expect(state.players[0].hand).toHaveLength(prevHandLen - 1);
+
+    // Non-FREE_DEVELOP actions are blocked until resolved
+    expect(() =>
+      applyAction(state, {
+        type: 'PASS',
+        playerId: 'player_1',
+        cardId: state.players[0].hand[0].id,
+      }),
+    ).toThrow(/Free Develop/);
+
+    // Cannot free-develop Pottery L1 (cannotDevelop: true)
+    expect(() =>
+      applyAction(state, {
+        type: 'FREE_DEVELOP',
+        playerId: 'player_1',
+        industryType: 'POTTERY',
+      }),
+    ).toThrow(/cannot be removed/);
+
+    // Legal actions list eligible industries + skip (null), excluding Pottery L1
+    const legal = getLegalActions(state, 'player_1');
+    expect(legal.every((a) => a.type === 'FREE_DEVELOP')).toBe(true);
+    expect(
+      legal.some(
+        (a) => a.type === 'FREE_DEVELOP' && a.industryType === 'POTTERY',
+      ),
+    ).toBe(false);
+    expect(
+      legal.some(
+        (a) => a.type === 'FREE_DEVELOP' && a.industryType === 'COTTON_MILL',
+      ),
+    ).toBe(true);
+
+    // AI bot automatically selects a non-skip developable tile
+    const botPick = chooseBotAction(state, 'player_1');
+    expect(botPick.type).toBe('FREE_DEVELOP');
+    if (botPick.type === 'FREE_DEVELOP') {
+      expect(botPick.industryType).not.toBeNull();
+    }
+
+    // Step 2: Resolve FREE_DEVELOP on COTTON_MILL -> 0 money, 0 iron, 0 extra actions!
+    state = applyAction(state, {
+      type: 'FREE_DEVELOP',
+      playerId: 'player_1',
+      industryType: 'COTTON_MILL',
+    });
+
+    expect(state.pendingFreeDevelop).toBeNull();
+    expect(state.players[0].mat.COTTON_MILL).toHaveLength(prevCottonCount - 1);
+    expect(state.ironMarket.cubesPerSlot).toEqual(prevIronMarket);
+    expect(state.players[0].money).toBe(prevMoney);
+    // Only the SELL action counted: player_1 still has Action 2 remaining!
+    expect(state.turnOrder[state.currentTurnIndex]).toBe('player_1');
+    expect(state.actionsRemainingThisTurn).toBe(1);
+  });
+
+  it('grants Oxford (+2 Income), Warrington (+£5), Nottingham (+3 VP), and skips bonus when own Brewery is used instead of Merchant Beer', () => {
+    let state = createInitialGame(['A', 'B', 'C', 'D'], 502, {
+      randomizeTurnOrder: false,
+    });
+    state.round = 2;
+    state.actionsRemainingThisTurn = 2;
+
+    // 1. Oxford (+2 Income)
+    const oxKey = merchantSpaceKey('OXFORD', 0);
+    state.merchantSpaces[oxKey] = {
+      merchantId: 'OXFORD',
+      spaceIndex: 0,
+      tile: {
+        id: 'M_OX',
+        minPlayers: 2,
+        acceptedIndustries: ['COTTON_MILL'],
+      },
+      hasBeer: true,
+      bonus: 'INCOME_2',
+    };
+    state.boardTiles[tileKey('BIRMINGHAM', 0)] = {
+      tileDefId: 'COTTON_MILL_1', // +5 incomeSpaces when flipped
+      ownerId: 'player_1',
+      industryType: 'COTTON_MILL',
+      level: 1,
+      flipped: false,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 0,
+      builtEra: 'CANAL',
+    };
+    state.builtLinks.CANAL['BIRMINGHAM-OXFORD'] = 'player_1';
+
+    const afterOxford = applyAction(state, {
+      type: 'SELL',
+      playerId: 'player_1',
+      cardId: state.players[0].hand[0].id,
+      sales: [
+        {
+          cityId: 'BIRMINGHAM',
+          slotIndex: 0,
+          merchantId: 'OXFORD',
+          spaceIndex: 0,
+        },
+      ],
+    });
+    // 10 + 5 (Cotton Mill L1) + 2 (Oxford bonus) = 17 incomeSpaces
+    expect(afterOxford.players[0].incomeSpaces).toBe(17);
+    expect(afterOxford.merchantSpaces[oxKey].hasBeer).toBe(false);
+
+    // 2. Warrington (+£5) vs using own Brewery instead (no bonus!)
+    const warKey = merchantSpaceKey('WARRINGTON', 0);
+    state.merchantSpaces[warKey] = {
+      merchantId: 'WARRINGTON',
+      spaceIndex: 0,
+      tile: {
+        id: 'M_WAR',
+        minPlayers: 3,
+        acceptedIndustries: ['COTTON_MILL'],
+      },
+      hasBeer: true,
+      bonus: 'MONEY_5',
+    };
+    state.boardTiles[tileKey('STOKE_ON_TRENT', 0)] = {
+      tileDefId: 'COTTON_MILL_1',
+      ownerId: 'player_1',
+      industryType: 'COTTON_MILL',
+      level: 1,
+      flipped: false,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 0,
+      builtEra: 'CANAL',
+    };
+    state.boardTiles[tileKey('DERBY', 0)] = {
+      tileDefId: 'BREWERY_1',
+      ownerId: 'player_1',
+      industryType: 'BREWERY',
+      level: 1,
+      flipped: false,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 1,
+      builtEra: 'CANAL',
+    };
+    state.builtLinks.CANAL['WARRINGTON-STOKE_ON_TRENT'] = 'player_1';
+
+    // Explicit own Brewery beer -> Warrington +£5 bonus MUST NOT trigger, merchant beer stays intact
+    const afterOwnBeer = applyAction(state, {
+      type: 'SELL',
+      playerId: 'player_1',
+      cardId: state.players[0].hand[0].id,
+      sales: [
+        {
+          cityId: 'STOKE_ON_TRENT',
+          slotIndex: 0,
+          merchantId: 'WARRINGTON',
+          spaceIndex: 0,
+          beerSources: [{ kind: 'BREWERY', cityId: 'DERBY', slotIndex: 0 }],
+        },
+      ],
+    });
+    expect(afterOwnBeer.players[0].money).toBe(17);
+    expect(afterOwnBeer.merchantSpaces[warKey].hasBeer).toBe(true);
+
+    // Default Merchant Beer -> Warrington +£5 bonus triggers!
+    const afterWarringtonBeer = applyAction(state, {
+      type: 'SELL',
+      playerId: 'player_1',
+      cardId: state.players[0].hand[0].id,
+      sales: [
+        {
+          cityId: 'STOKE_ON_TRENT',
+          slotIndex: 0,
+          merchantId: 'WARRINGTON',
+          spaceIndex: 0,
+        },
+      ],
+    });
+    expect(afterWarringtonBeer.players[0].money).toBe(22);
+    expect(afterWarringtonBeer.merchantSpaces[warKey].hasBeer).toBe(false);
+
+    // 3. Nottingham (+3 VP)
+    const notKey = merchantSpaceKey('NOTTINGHAM', 0);
+    state.merchantSpaces[notKey] = {
+      merchantId: 'NOTTINGHAM',
+      spaceIndex: 0,
+      tile: {
+        id: 'M_NOT',
+        minPlayers: 4,
+        acceptedIndustries: ['COTTON_MILL'],
+      },
+      hasBeer: true,
+      bonus: 'VP_3',
+    };
+    state.boardTiles[tileKey('DERBY', 1)] = {
+      tileDefId: 'COTTON_MILL_1',
+      ownerId: 'player_1',
+      industryType: 'COTTON_MILL',
+      level: 1,
+      flipped: false,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 0,
+      builtEra: 'CANAL',
+    };
+    state.builtLinks.CANAL['DERBY-NOTTINGHAM'] = 'player_1';
+
+    const afterNottingham = applyAction(state, {
+      type: 'SELL',
+      playerId: 'player_1',
+      cardId: state.players[0].hand[0].id,
+      sales: [
+        {
+          cityId: 'DERBY',
+          slotIndex: 1,
+          merchantId: 'NOTTINGHAM',
+          spaceIndex: 0,
+        },
+      ],
+    });
+    expect(afterNottingham.players[0].vp).toBe(3);
+    expect(afterNottingham.merchantSpaces[notKey].hasBeer).toBe(false);
+  });
+});

@@ -127,6 +127,15 @@ export function PlayerDashboard({
     if (publicState.phase === 'GAME_OVER') {
       return 'Game Over — inspect final scores or start a new game.';
     }
+    if (publicState.pendingFreeDevelop) {
+      if (isViewingActivePlayer) {
+        return 'Gloucester Merchant Bonus: choose 1 eligible tile on your mat to Develop for free (or skip).';
+      }
+      const activeName =
+        publicState.opponents.find((o) => o.id === activePlayerId)?.name ??
+        activePlayerId;
+      return `Waiting for ${activeName} to resolve Gloucester's Free Develop bonus…`;
+    }
     if (!isViewingActivePlayer) {
       const activeName =
         publicState.opponents.find((o) => o.id === activePlayerId)?.name ??
@@ -394,10 +403,10 @@ export function PlayerDashboard({
                 type="button"
                 disabled={disabled}
                 onClick={() => onSelectActionMode(btn.mode)}
-                onMouseEnter={() => {
+                onPointerEnter={() => {
                   if (!disabled && selectedCardId) onHoverActionMode?.(btn.mode);
                 }}
-                onMouseLeave={() => onHoverActionMode?.(null)}
+                onPointerLeave={() => onHoverActionMode?.(null)}
                 title={btn.hint}
                 className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition ${
                   isSelected
@@ -436,8 +445,8 @@ export function PlayerDashboard({
                 key={ind}
                 type="button"
                 onClick={() => onConfirmBuildChoice(ind)}
-                onMouseEnter={() => onHoverBuildChoice?.(ind)}
-                onMouseLeave={() => onHoverBuildChoice?.(null)}
+                onPointerEnter={() => onHoverBuildChoice?.(ind)}
+                onPointerLeave={() => onHoverBuildChoice?.(null)}
                 className="rounded border border-emerald-400/60 bg-emerald-900/70 px-2.5 py-1 font-semibold text-emerald-100 hover:bg-emerald-800"
               >
                 Build {INDUSTRY_META[ind].label}
@@ -530,52 +539,65 @@ export function PlayerDashboard({
           </div>
         )}
 
-        {/* Inline Action / Card Resource Consumption Preview */}
-        {actionPreview && (
-          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-stone-900/95 px-3 py-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-emerald-200">
-                {actionPreview.title}
-              </span>
-              {actionPreview.notes[0] && (
-                <span className="text-[11px] text-stone-400">
-                  — {actionPreview.notes[0]}
+        {/* Fixed-Height Reserved Resource Preview Bar (prevents layout shift & hover flicker) */}
+        <div
+          className={`pointer-events-none mt-1 flex h-9 select-none items-center justify-between gap-3 overflow-hidden rounded-lg border px-3 text-xs transition-colors ${
+            actionPreview
+              ? 'border-emerald-500/35 bg-stone-900/95'
+              : 'border-stone-800/70 bg-stone-900/40'
+          }`}
+        >
+          {actionPreview ? (
+            <>
+              <div className="flex min-w-0 items-center gap-2 overflow-hidden">
+                <span className="shrink-0 font-semibold text-emerald-200">
+                  {actionPreview.title}
                 </span>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
-              <span className="rounded bg-amber-950/70 px-1.5 py-0.5 text-amber-200 ring-1 ring-amber-500/30">
-                £{actionPreview.moneyCost}
-              </span>
-              {actionPreview.moneyGain > 0 && (
-                <span className="rounded bg-emerald-950/70 px-1.5 py-0.5 text-emerald-200 ring-1 ring-emerald-500/30">
-                  +£{actionPreview.moneyGain}
+                {actionPreview.notes[0] && (
+                  <span className="truncate text-[11px] text-stone-400">
+                    — {actionPreview.notes[0]}
+                  </span>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px]">
+                <span className="rounded bg-amber-950/70 px-1.5 py-0.5 text-amber-200 ring-1 ring-amber-500/30">
+                  £{actionPreview.moneyCost}
                 </span>
-              )}
-              {actionPreview.coal.total > 0 && (
-                <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-zinc-200">
-                  {actionPreview.coal.total} Coal
-                  {actionPreview.coal.fromMarket > 0
-                    ? ` (£${actionPreview.coal.marketCost} Mkt)`
-                    : ' (Free)'}
-                </span>
-              )}
-              {actionPreview.iron.total > 0 && (
-                <span className="rounded bg-orange-950/80 px-1.5 py-0.5 text-orange-200">
-                  {actionPreview.iron.total} Iron
-                  {actionPreview.iron.fromMarket > 0
-                    ? ` (£${actionPreview.iron.marketCost} Mkt)`
-                    : ' (Free)'}
-                </span>
-              )}
-              {actionPreview.beer.total > 0 && (
-                <span className="rounded bg-amber-950/80 px-1.5 py-0.5 text-amber-200">
-                  {actionPreview.beer.total} Beer
-                </span>
-              )}
-            </div>
-          </div>
-        )}
+                {actionPreview.moneyGain > 0 && (
+                  <span className="rounded bg-emerald-950/70 px-1.5 py-0.5 text-emerald-200 ring-1 ring-emerald-500/30">
+                    +£{actionPreview.moneyGain}
+                  </span>
+                )}
+                {actionPreview.coal.total > 0 && (
+                  <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-zinc-200">
+                    {actionPreview.coal.total} Coal
+                    {actionPreview.coal.fromMarket > 0
+                      ? ` (£${actionPreview.coal.marketCost} Mkt)`
+                      : ' (Free)'}
+                  </span>
+                )}
+                {actionPreview.iron.total > 0 && (
+                  <span className="rounded bg-orange-950/80 px-1.5 py-0.5 text-orange-200">
+                    {actionPreview.iron.total} Iron
+                    {actionPreview.iron.fromMarket > 0
+                      ? ` (£${actionPreview.iron.marketCost} Mkt)`
+                      : ' (Free)'}
+                  </span>
+                )}
+                {actionPreview.beer.total > 0 && (
+                  <span className="rounded bg-amber-950/80 px-1.5 py-0.5 text-amber-200">
+                    {actionPreview.beer.total} Beer
+                  </span>
+                )}
+              </div>
+            </>
+          ) : (
+            <span className="truncate text-[11px] text-stone-500">
+              Hover a card in hand, action button, or glowing board target to
+              preview exact resource consumption.
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Player Hand & Industry Mat */}
@@ -603,10 +625,10 @@ export function PlayerDashboard({
                   type="button"
                   disabled={!canClick}
                   onClick={() => onSelectCard(card.id)}
-                  onMouseEnter={() => {
+                  onPointerEnter={() => {
                     if (canClick) onHoverCard?.(card.id);
                   }}
-                  onMouseLeave={() => onHoverCard?.(null)}
+                  onPointerLeave={() => onHoverCard?.(null)}
                   className={`flex flex-col items-start justify-between rounded-lg border p-2 text-left transition ${renderCardBadge(
                     card,
                   )} ${
@@ -695,12 +717,12 @@ export function PlayerDashboard({
                       setMatModal({ open: true, industry: type });
                     }
                   }}
-                  onMouseEnter={() => {
+                  onPointerEnter={() => {
                     if (isDevelopMode && nextTile) {
                       onHoverDevelopIndustry?.(type);
                     }
                   }}
-                  onMouseLeave={() => onHoverDevelopIndustry?.(null)}
+                  onPointerLeave={() => onHoverDevelopIndustry?.(null)}
                   title={
                     isDevelopMode
                       ? `Queue ${meta.label} for Develop`

@@ -19,6 +19,7 @@ import {
 } from '@brass-clone/engine';
 import { BoardMap, type ActionMode } from './components/BoardMap';
 import { EraSummaryModal } from './components/EraSummaryModal';
+import { FreeDevelopModal } from './components/FreeDevelopModal';
 import { GameLog, type GameLogEntry } from './components/GameLog';
 import { MarketAndEraBar, type GameMode } from './components/MarketAndEraBar';
 import { MultiplayerLobby } from './components/MultiplayerLobby';
@@ -744,7 +745,9 @@ export function App() {
 
   const legalForSelectedCard = useMemo(() => {
     if (!selectedCardId) return [];
-    return legalActions.filter((a) => a.cardId === selectedCardId);
+    return legalActions.filter(
+      (a) => 'cardId' in a && a.cardId === selectedCardId,
+    );
   }, [legalActions, selectedCardId]);
 
   const legalActionCountsByType = useMemo(() => {
@@ -758,6 +761,7 @@ export function App() {
       PASS: 0,
     };
     for (const act of legalForSelectedCard) {
+      if (act.type === 'FREE_DEVELOP') continue;
       counts[act.type] += 1;
     }
     return counts;
@@ -1380,6 +1384,23 @@ export function App() {
           }}
         />
       )}
+
+      {activePublicState &&
+        activePublicState.pendingFreeDevelop &&
+        isViewingActivePlayer &&
+        activePublicState.pendingFreeDevelop.playerId ===
+          activePublicState.viewer.id && (
+          <FreeDevelopModal
+            publicState={activePublicState}
+            onChoose={(industryType) => {
+              executeAction({
+                type: 'FREE_DEVELOP',
+                playerId: activePlayerId,
+                industryType,
+              });
+            }}
+          />
+        )}
 
       {isMultiplayer && !activePublicState ? (
         <MultiplayerLobby
