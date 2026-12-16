@@ -6,8 +6,13 @@ import {
 } from '@brass-clone/engine';
 import { getPlayerPalette } from '../uiUtils';
 
+export type GameMode = 'HOTSEAT' | 'SOLO_BOT';
+
 interface MarketAndEraBarProps {
   publicState: PublicGameState;
+  gameMode: GameMode;
+  isBotThinking: boolean;
+  onChangeGameMode: (mode: GameMode) => void;
   onNewGame: () => void;
 }
 
@@ -113,6 +118,9 @@ function MarketWidget({ title, accent, track }: MarketWidgetProps) {
 
 export function MarketAndEraBar({
   publicState,
+  gameMode,
+  isBotThinking,
+  onChangeGameMode,
   onNewGame,
 }: MarketAndEraBarProps) {
   const allPlayers = [publicState.viewer, ...publicState.opponents];
@@ -210,8 +218,8 @@ export function MarketAndEraBar({
           </div>
         </div>
 
-        {/* Coal & Iron Markets + New Game */}
-        <div className="flex items-center gap-2.5">
+        {/* Coal & Iron Markets + Mode Toggle + New Game */}
+        <div className="flex flex-wrap items-center gap-2.5">
           <MarketWidget
             title="Coal"
             accent="coal"
@@ -222,6 +230,42 @@ export function MarketAndEraBar({
             accent="iron"
             track={publicState.ironMarket}
           />
+
+          <div
+            className="flex items-center rounded-lg border border-stone-700 bg-stone-900 p-0.5 text-xs"
+            role="group"
+            aria-label="Game Mode"
+          >
+            <button
+              type="button"
+              onClick={() => onChangeGameMode('HOTSEAT')}
+              className={`rounded-md px-2.5 py-1.5 font-semibold transition ${
+                gameMode === 'HOTSEAT'
+                  ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/50'
+                  : 'text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              2P Hotseat
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeGameMode('SOLO_BOT')}
+              className={`rounded-md px-2.5 py-1.5 font-semibold transition ${
+                gameMode === 'SOLO_BOT'
+                  ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/50'
+                  : 'text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              Solo vs. Bot
+            </button>
+          </div>
+
+          {isBotThinking && (
+            <span className="animate-pulse rounded-md border border-cyan-500/50 bg-cyan-950/60 px-2.5 py-1.5 text-xs font-semibold text-cyan-200">
+              Bot thinking…
+            </span>
+          )}
+
           <button
             type="button"
             onClick={onNewGame}

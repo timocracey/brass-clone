@@ -23,6 +23,7 @@ export interface BuildChoicePrompt {
 
 interface PlayerDashboardProps {
   publicState: PublicGameState;
+  isSoloBot: boolean;
   isViewingActivePlayer: boolean;
   passAndPlay: boolean;
   canUndo: boolean;
@@ -68,6 +69,7 @@ const ACTION_BUTTONS: {
 
 export function PlayerDashboard({
   publicState,
+  isSoloBot,
   isViewingActivePlayer,
   passAndPlay,
   canUndo,
@@ -221,7 +223,7 @@ export function PlayerDashboard({
 
         {/* Hotseat Controls & Undo */}
         <div className="flex flex-wrap items-center gap-2">
-          {!isViewingActivePlayer && publicState.phase === 'ACTIVE' && (
+          {!isSoloBot && !isViewingActivePlayer && publicState.phase === 'ACTIVE' && (
             <button
               type="button"
               onClick={onJumpToActivePlayer}
@@ -231,26 +233,30 @@ export function PlayerDashboard({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onTogglePassAndPlay}
-            className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-              passAndPlay
-                ? 'border-amber-500/60 bg-amber-950/50 text-amber-200'
-                : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
-            }`}
-            title="Automatically switch seat view to whoever is taking the active turn"
-          >
-            Pass &amp; Play: {passAndPlay ? 'ON' : 'OFF'}
-          </button>
+          {!isSoloBot && (
+            <>
+              <button
+                type="button"
+                onClick={onTogglePassAndPlay}
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                  passAndPlay
+                    ? 'border-amber-500/60 bg-amber-950/50 text-amber-200'
+                    : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
+                }`}
+                title="Automatically switch seat view to whoever is taking the active turn"
+              >
+                Pass &amp; Play: {passAndPlay ? 'ON' : 'OFF'}
+              </button>
 
-          <button
-            type="button"
-            onClick={onSwitchSeat}
-            className="rounded-lg border border-stone-700 bg-stone-800 px-2.5 py-1.5 text-xs font-medium text-stone-200 transition hover:border-stone-500 hover:bg-stone-700"
-          >
-            Switch Seat
-          </button>
+              <button
+                type="button"
+                onClick={onSwitchSeat}
+                className="rounded-lg border border-stone-700 bg-stone-800 px-2.5 py-1.5 text-xs font-medium text-stone-200 transition hover:border-stone-500 hover:bg-stone-700"
+              >
+                Switch Seat
+              </button>
+            </>
+          )}
 
           <button
             type="button"

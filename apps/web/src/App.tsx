@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CITY_BY_ID,
   applyAction,
+  chooseBotAction,
   createInitialGame,
   getLegalActions,
   merchantSpaceKey,
@@ -16,7 +17,7 @@ import {
 } from '@brass-clone/engine';
 import { BoardMap, type ActionMode } from './components/BoardMap';
 import { GameLog, type GameLogEntry } from './components/GameLog';
-import { MarketAndEraBar } from './components/MarketAndEraBar';
+import { MarketAndEraBar, type GameMode } from './components/MarketAndEraBar';
 import {
   PlayerDashboard,
   type BuildChoicePrompt,
@@ -28,9 +29,11 @@ interface TurnSnapshot {
   logCount: number;
 }
 
-const INITIAL_NAMES = ['Player 1', 'Player 2'];
+const BOT_PLAYER_ID = 'player_2';
+const HOTSEAT_NAMES = ['Player 1', 'Player 2'];
+const SOLO_BOT_NAMES = ['Player 1', 'FoundryBot'];
 
-function createInitialLogs(): GameLogEntry[] {
+function createInitialLogs(mode: GameMode): GameLogEntry[] {
   return [
     {
       id: 1,
@@ -38,15 +41,18 @@ function createInitialLogs(): GameLogEntry[] {
       round: 1,
       kind: 'system',
       message:
-        'Started 2-player local hotseat game. Canal Era Round 1: each player takes 1 action.',
+        mode === 'SOLO_BOT'
+          ? 'Started Solo vs. FoundryBot game. Canal Era Round 1: each player takes 1 action.'
+          : 'Started 2-player local hotseat game. Canal Era Round 1: each player takes 1 action.',
     },
   ];
 }
 
 export function App() {
+  const [gameMode, setGameMode] = useState<GameMode>('HOTSEAT');
   const [gameSeed, setGameSeed] = useState(1);
   const [gameState, setGameState] = useState<GameState>(() =>
-    createInitialGame(INITIAL_NAMES, 1),
+    createInitialGame(HOTSEAT_NAMES, 1),
   );
   const [viewingPlayerId, setViewingPlayerId] = useState<string>('player_1');
   const [passAndPlay, setPassAndPlay] = useState<boolean>(true);
@@ -57,7 +63,9 @@ export function App() {
   );
   const [actionsTakenThisTurn, setActionsTakenThisTurn] = useState<number>(0);
 
-  const [logs, setLogs] = useState<GameLogEntry[]>(createInitialLogs);
+  const [logs, setLogs] = useState<GameLogEntry[]>(() =>
+    createInitialLogs('HOTSEAT'),
+  );
   const [nextLogId, setNextLogId] = useState<number>(2);
   const [validationError, setValidationError] = useState<string | null>(null);
 
@@ -81,7 +89,12 @@ export function App() {
   );
 
   const activePlayerId = gameState.turnOrder[gameState.currentTurnIndex];
-  const isViewingActivePlayer = viewingPlayerId === activePlayerId;
+  const isBotTurn =
+    gameMode === 'SOLO_BOT' &&
+    gameState.phase === 'ACTIVE' &&
+    activePlayerId === BOT_PLAYER_ID;
+  const isViewingActivePlayer =
+    viewingPlayerId === activePlayerId && !isBotTurn;
 
   const publicState = useMemo(
     () => sanitizeStateForPlayer(gameState, viewingPlayerId),
@@ -113,19 +126,30 @@ export function App() {
     setSelectedSellTileKey(null);
   };
 
-  const handleNewGame = () => {
+  const startFreshGame = (mode: GameMode) => {
     const nextSeed = gameSeed + 1;
-    const fresh = createInitialGame(INITIAL_NAMES, nextSeed);
+    const names = mode === 'SOLO_BOT' ? SOLO_BOT_NAMES : HOTSEAT_NAMES;
+    const fresh = createInitialGame(names, nextSeed);
+    setGameMode(mode);
     setGameSeed(nextSeed);
     setGameState(fresh);
-    setViewingPlayerId(fresh.turnOrder[0]);
+    setViewingPlayerId(mode === 'SOLO_BOT' ? 'player_1' : fresh.turnOrder[0]);
     setTurnSnapshot(null);
     setPrevTurnSnapshot(null);
     setActionsTakenThisTurn(0);
-    setLogs(createInitialLogs());
+    setLogs(createInitialLogs(mode));
     setNextLogId(2);
     setValidationError(null);
     resetPendingInputs();
+  };
+
+  const handleNewGame = () => {
+    startFreshGame(gameMode);
+  };
+
+  const handleChangeGameMode = (mode: GameMode) => {
+    if (mode === gameMode) return;
+    startFreshGame(mode);
   };
 
   const executeAction = (action: GameAction) => {
@@ -196,17 +220,22 @@ export function App() {
         nextState.era !== gameState.era ||
         nextState.phase !== gameState.phase;
 
-      if (actionsTakenThisTurn === 0) {
-        if (turnChanged) {
-          setPrevTurnSnapshot(snapshotBefore);
+      if (gameMode === 'HOTSEAT' || action.playerId === 'player_1') {
+        if (actionsTakenThisTurn === 0) {
+          if (turnChanged) {
+            setPrevTurnSnapshot(snapshotBefore);
+            setTurnSnapshot(null);
+            setActionsTakenThisTurn(0);
+          } else {
+            setTurnSnapshot(snapshotBefore);
+            setActionsTakenThisTurn(1);
+          }
+        } else if (turnChanged) {
+          setPrevTurnSnapshot(turnSnapshot ?? snapshotBefore);
           setTurnSnapshot(null);
           setActionsTakenThisTurn(0);
-        } else {
-          setTurnSnapshot(snapshotBefore);
-          setActionsTakenThisTurn(1);
         }
       } else if (turnChanged) {
-        setPrevTurnSnapshot(turnSnapshot ?? snapshotBefore);
         setTurnSnapshot(null);
         setActionsTakenThisTurn(0);
       }
@@ -217,14 +246,30 @@ export function App() {
       setValidationError(null);
       resetPendingInputs();
 
-      if (passAndPlay && nextState.phase === 'ACTIVE') {
+      if (gameMode === 'HOTSEAT' && passAndPlay && nextState.phase === 'ACTIVE') {
         setViewingPlayerId(nextState.turnOrder[nextState.currentTurnIndex]);
+      } else if (gameMode === 'SOLO_BOT') {
+        setViewingPlayerId('player_1');
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Illegal action attempted.';
       setValidationError(msg);
     }
   };
+
+  const executeActionRef = useRef(executeAction);
+  executeActionRef.current = executeAction;
+
+  useEffect(() => {
+    if (!isBotTurn) return;
+
+    const timer = window.setTimeout(() => {
+      const botAction = chooseBotAction(gameState, BOT_PLAYER_ID);
+      executeActionRef.current(botAction);
+    }, 600);
+
+    return () => window.clearTimeout(timer);
+  }, [isBotTurn, gameState]);
 
   const handleUndo = () => {
     const targetSnapshot =
@@ -587,7 +632,13 @@ export function App() {
 
   return (
     <div className="flex min-h-screen flex-col bg-stone-950 text-stone-100">
-      <MarketAndEraBar publicState={publicState} onNewGame={handleNewGame} />
+      <MarketAndEraBar
+        publicState={publicState}
+        gameMode={gameMode}
+        isBotThinking={isBotTurn}
+        onChangeGameMode={handleChangeGameMode}
+        onNewGame={handleNewGame}
+      />
 
       {gameState.phase === 'GAME_OVER' && (
         <div className="mx-auto mt-3 w-full max-w-[1680px] px-4">
@@ -650,6 +701,7 @@ export function App() {
         {/* Bottom Player Dashboard */}
         <PlayerDashboard
           publicState={publicState}
+          isSoloBot={gameMode === 'SOLO_BOT'}
           isViewingActivePlayer={isViewingActivePlayer}
           passAndPlay={passAndPlay}
           canUndo={canUndo}

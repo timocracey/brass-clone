@@ -14,6 +14,7 @@ import {
   getLegalActions,
   sanitizeStateForPlayer,
 } from './engine.js';
+import { chooseBotAction } from './bot.js';
 import {
   getPersonalNetwork,
   isConnected,
@@ -851,5 +852,45 @@ describe('Sanitization and legal action enumeration', () => {
         expect(() => applyAction(state, sample)).not.toThrow();
       }
     }
+  });
+});
+
+describe('Heuristic AI bot (chooseBotAction)', () => {
+  it('plays a complete multi-action turn without throwing errors', () => {
+    let state = createInitialGame(['Human', 'FoundryBot'], 99);
+    // Advance through Round 1 (1 action each) into Round 2 (2 actions for bot)
+    const humanR1 = chooseBotAction(state, state.turnOrder[0]);
+    state = applyAction(state, humanR1);
+
+    const botR1 = chooseBotAction(state, state.turnOrder[1]);
+    state = applyAction(state, botR1);
+
+    expect(state.round).toBe(2);
+
+    // Play a full 2-action turn for the current player in Round 2
+    const activeId = state.turnOrder[state.currentTurnIndex];
+    const action1 = chooseBotAction(state, activeId);
+    state = applyAction(state, action1);
+
+    expect(state.turnOrder[state.currentTurnIndex]).toBe(activeId);
+    expect(state.actionsRemainingThisTurn).toBe(1);
+
+    const action2 = chooseBotAction(state, activeId);
+    state = applyAction(state, action2);
+
+    // Turn advanced cleanly to the next player
+    expect(state.turnOrder[state.currentTurnIndex]).not.toBe(activeId);
+  });
+
+  it('avoids taking a Loan late in the Rail Era', () => {
+    const state = createInitialGame(['Human', 'FoundryBot'], 101);
+    state.era = 'RAIL';
+    state.round = 9;
+    state.actionsRemainingThisTurn = 2;
+    state.players[1].money = 12;
+    state.currentTurnIndex = 1;
+
+    const chosen = chooseBotAction(state, 'player_2');
+    expect(chosen.type).not.toBe('LOAN');
   });
 });
