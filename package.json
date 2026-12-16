@@ -1,0 +1,16 @@
+{
+  "name": "brass-clone",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@brass-clone/engine && npm run build --workspace=@brass-clone/server && npm run build --workspace=@brass-clone/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm test --workspace=@brass-clone/engine",
+    "dev:web": "npm run dev --workspace=@brass-clone/web",
+    "dev:server": "npm run dev --workspace=@brass-clone/server"
+  }
+}
