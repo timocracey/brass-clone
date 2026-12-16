@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import {
+  PLAYER_COLORS,
   applyAction,
   chooseBotAction,
   createInitialGame,
@@ -77,6 +78,16 @@ export interface PersonalizedRoomUpdate {
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
+const BOT_NAMES = ['FoundryBot', 'IronBot', 'CanalBot'] as const;
+
+function getNextBotName(existingSeats: RoomSeat[]): string {
+  const used = new Set(existingSeats.map((s) => s.playerName));
+  for (const name of BOT_NAMES) {
+    if (!used.has(name)) return name;
+  }
+  return `AutoBot ${existingSeats.length + 1}`;
+}
+
 function generateRoomCode(existing: Set<string>): string {
   for (let attempt = 0; attempt < 200; attempt++) {
     const bytes = randomBytes(6);
@@ -141,8 +152,14 @@ export class RoomManager {
           connected: seat.isBot,
           socketId: null,
         }));
-        if (room.gameState && !room.gameState.eraSummaries) {
-          room.gameState.eraSummaries = [];
+        if (room.gameState) {
+          if (!room.gameState.eraSummaries) {
+            room.gameState.eraSummaries = [];
+          }
+          room.gameState.players = room.gameState.players.map((p, idx) => ({
+            ...p,
+            color: p.color ?? PLAYER_COLORS[idx % PLAYER_COLORS.length],
+          }));
         }
         this.rooms.set(code, room);
       }
@@ -216,6 +233,7 @@ export class RoomManager {
     playerName: string;
     maxPlayers: number;
     includeBot?: boolean;
+    botCount?: number;
     socketId: string;
   }): {
     room: RoomState;
@@ -238,7 +256,13 @@ export class RoomManager {
     const roomCode = generateRoomCode(new Set(this.rooms.keys()));
     const now = new Date().toISOString();
     const reconnectToken = generateToken();
-    const includeBot = Boolean(params.includeBot);
+    const requestedBots =
+      typeof params.botCount === 'number'
+        ? Math.max(0, Math.min(params.maxPlayers - 1, Math.floor(params.botCount)))
+        : params.includeBot
+          ? 1
+          : 0;
+    const includeBot = requestedBots > 0;
 
     const seats: RoomSeat[] = [
       {
@@ -252,17 +276,23 @@ export class RoomManager {
       },
     ];
 
-    if (includeBot) {
+    for (let b = 0; b < requestedBots; b++) {
+      const seatIndex = seats.length;
       seats.push({
-        seatIndex: 1,
-        playerId: 'player_2',
-        playerName: 'FoundryBot',
+        seatIndex,
+        playerId: `player_${seatIndex + 1}`,
+        playerName: getNextBotName(seats),
         isBot: true,
         connected: true,
         socketId: null,
-        reconnectToken: 'bot',
+        reconnectToken: `bot_${seatIndex + 1}`,
       });
     }
+
+    const botSummary =
+      requestedBots > 0
+        ? `, ${requestedBots} AI bot${requestedBots > 1 ? 's' : ''}`
+        : '';
 
     const room: RoomState = {
       roomCode,
@@ -280,7 +310,7 @@ export class RoomManager {
           era: 'CANAL',
           round: 1,
           kind: 'system',
-          message: `Room ${roomCode} created by ${cleanName} (${params.maxPlayers} seats${includeBot ? ', includes FoundryBot' : ''}).`,
+          message: `Room ${roomCode} created by ${cleanName} (${params.maxPlayers} seats${botSummary}).`,
         },
       ],
       nextLogId: 2,
@@ -426,6 +456,7 @@ export class RoomManager {
     roomCode: string,
     playerId: string,
     socketId?: string,
+    fillWithBots = false,
   ): RoomState {
     const room = this.getRoom(roomCode);
     if (!room) {
@@ -441,6 +472,35 @@ export class RoomManager {
     if (room.status !== 'WAITING') {
       throw new Error('Game has already started.');
     }
+
+    if (fillWithBots && room.seats.length < room.maxPlayers) {
+      let added = 0;
+      while (room.seats.length < room.maxPlayers) {
+        const seatIndex = room.seats.length;
+        const botName = getNextBotName(room.seats);
+        room.seats.push({
+          seatIndex,
+          playerId: `player_${seatIndex + 1}`,
+          playerName: botName,
+          isBot: true,
+          connected: true,
+          socketId: null,
+          reconnectToken: `bot_${seatIndex + 1}`,
+        });
+        added += 1;
+      }
+      if (added > 0) {
+        room.includeBot = true;
+        room.logs.push({
+          id: room.nextLogId++,
+          era: 'CANAL',
+          round: 1,
+          kind: 'system',
+          message: `Filled ${added} open seat${added > 1 ? 's' : ''} with AI Bot${added > 1 ? 's' : ''}.`,
+        });
+      }
+    }
+
     if (room.seats.length < 2) {
       throw new Error('At least 2 players are required to start.');
     }

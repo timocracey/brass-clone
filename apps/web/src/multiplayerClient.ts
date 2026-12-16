@@ -158,6 +158,7 @@ export function emitCreateRoom(
     playerName: string;
     maxPlayers: 2 | 3 | 4;
     includeBot?: boolean;
+    botCount?: number;
   },
 ): Promise<RoomJoinAckData> {
   return emitWithAck<typeof payload, RoomJoinAckData>(
@@ -184,7 +185,7 @@ export function emitJoinRoom(
 
 export function emitStartGame(
   socket: Socket,
-  payload: { roomCode: string; playerId: string },
+  payload: { roomCode: string; playerId: string; fillWithBots?: boolean },
 ): Promise<{ roomCode: string }> {
   return emitWithAck<typeof payload, { roomCode: string }>(
     socket,
@@ -228,6 +229,7 @@ export function publicStateToLegalActionState(
     ...publicState.opponents.map((opp) => ({
       id: opp.id,
       name: opp.name,
+      color: opp.color,
       money: opp.money,
       incomeSpaces: opp.incomeSpaces,
       vp: opp.vp,

@@ -44,6 +44,7 @@ import type {
   MerchantBonus,
   MerchantSpaceState,
   PlacedIndustryTile,
+  PlayerColor,
   PlayerEraScoreBreakdown,
   PlayerState,
   PublicGameState,
@@ -87,9 +88,22 @@ function updatePlayer(
   return players.map((p) => (p.id === playerId ? updater(p) : p));
 }
 
+export const PLAYER_COLORS: readonly PlayerColor[] = [
+  'RED',
+  'YELLOW',
+  'PURPLE',
+  'TEAL',
+] as const;
+
+export interface CreateInitialGameOptions {
+  /** Whether to randomize initial turn order using the RNG seed (default: true). */
+  randomizeTurnOrder?: boolean;
+}
+
 export function createInitialGame(
   playerNames: string[],
   seed = 1,
+  options: CreateInitialGameOptions = {},
 ): GameState {
   if (playerNames.length < 2 || playerNames.length > 4) {
     throw new Error('Iron & Canal requires 2 to 4 players.');
@@ -100,6 +114,7 @@ export function createInitialGame(
   }
 
   const playerCount = playerNames.length as 2 | 3 | 4;
+  const randomizeTurnOrder = options.randomizeTurnOrder ?? true;
 
   const { result: shuffledDeck, nextSeed: seedAfterDeck } = shuffleWithRng(
     createDeckForPlayerCount(playerCount),
@@ -122,6 +137,7 @@ export function createInitialGame(
     return {
       id: `player_${idx + 1}`,
       name,
+      color: PLAYER_COLORS[idx],
       money: 17,
       incomeSpaces: 10,
       vp: 0,
@@ -131,6 +147,11 @@ export function createInitialGame(
       mat: createInitialPlayerMat(),
     };
   });
+
+  const baseTurnOrder = players.map((p) => p.id);
+  const { result: turnOrder, nextSeed: finalSeed } = randomizeTurnOrder
+    ? shuffleWithRng(baseTurnOrder, seedAfterMerchants)
+    : { result: baseTurnOrder, nextSeed: seedAfterMerchants };
 
   const drawDeck = shuffledDeck.slice(deckCursor);
 
@@ -153,18 +174,18 @@ export function createInitialGame(
   }
 
   return {
-    seed: seedAfterMerchants,
+    seed: finalSeed,
     era: 'CANAL',
     phase: 'ACTIVE',
     round: 1,
     maxRounds: getRoundsPerEra(playerCount),
-    turnOrder: players.map((p) => p.id),
+    turnOrder,
     currentTurnIndex: 0,
     actionsRemainingThisTurn: 1,
     players,
     drawDeck,
-    wildLocationStack: createWildLocationStack(4),
-    wildIndustryStack: createWildIndustryStack(4),
+    wildLocationStack: createWildLocationStack(playerCount),
+    wildIndustryStack: createWildIndustryStack(playerCount),
     boardTiles: {},
     merchantSpaces,
     builtLinks: {
@@ -1578,6 +1599,7 @@ export function sanitizeStateForPlayer(
     .map((p) => ({
       id: p.id,
       name: p.name,
+      color: p.color,
       money: p.money,
       incomeSpaces: p.incomeSpaces,
       vp: p.vp,

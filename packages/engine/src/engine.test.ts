@@ -98,7 +98,9 @@ describe('Game initialization', () => {
 
 describe('Turn order recalculation & round progression', () => {
   it('reorders players by lowest money spent ascending and preserves ties', () => {
-    let state = createInitialGame(['Alice', 'Bob', 'Charlie'], 7);
+    let state = createInitialGame(['Alice', 'Bob', 'Charlie'], 7, {
+      randomizeTurnOrder: false,
+    });
     // Give player_1 a Birmingham card to spend £12 (Cotton Mill L1)
     state.players[0].hand[0] = makeLocCard('BIRMINGHAM', 'FORCE_BIRM');
 
@@ -136,7 +138,9 @@ describe('Turn order recalculation & round progression', () => {
   });
 
   it('preserves prior relative order when money spent ties', () => {
-    let state = createInitialGame(['Alice', 'Bob'], 9);
+    let state = createInitialGame(['Alice', 'Bob'], 9, {
+      randomizeTurnOrder: false,
+    });
     state = applyAction(state, {
       type: 'PASS',
       playerId: 'player_1',
@@ -434,7 +438,9 @@ describe('Network BFS and resource routing priority', () => {
 
 describe('Overbuilding, Canal 1-per-city limit, and Double Rail', () => {
   it('enforces Canal 1-tile-per-city limit and allows Rail multi-tile in same city', () => {
-    let state = createInitialGame(['Alice', 'Bob'], 20);
+    let state = createInitialGame(['Alice', 'Bob'], 20, {
+      randomizeTurnOrder: false,
+    });
     state.boardTiles[tileKey('BIRMINGHAM', 0)] = {
       tileDefId: 'COTTON_MILL_1',
       ownerId: 'player_1',
@@ -476,7 +482,9 @@ describe('Overbuilding, Canal 1-per-city limit, and Double Rail', () => {
   });
 
   it('enforces overbuilding rules for own tiles and opponent Coal/Iron only when exhausted', () => {
-    let state = createInitialGame(['Alice', 'Bob'], 21);
+    let state = createInitialGame(['Alice', 'Bob'], 21, {
+      randomizeTurnOrder: false,
+    });
     state.players[0].money = 60;
     state.players[0].hand[0] = makeWildLocCard('WL_1');
     state.builtLinks.CANAL['WORCESTER-GLOUCESTER'] = 'player_1';
@@ -610,7 +618,9 @@ describe('Overbuilding, Canal 1-per-city limit, and Double Rail', () => {
 
 describe('Loan, Develop restrictions, Scout, and Wild card return', () => {
   it('applies LOAN (+£30, -3 income levels) and rejects Develop on Pottery L1', () => {
-    let state = createInitialGame(['Alice', 'Bob'], 30);
+    let state = createInitialGame(['Alice', 'Bob'], 30, {
+      randomizeTurnOrder: false,
+    });
 
     // Pottery L1 cannot be developed
     expect(() =>
@@ -632,7 +642,9 @@ describe('Loan, Develop restrictions, Scout, and Wild card return', () => {
   });
 
   it('executes SCOUT and returns played wild cards to their stacks', () => {
-    let state = createInitialGame(['Alice', 'Bob'], 31);
+    let state = createInitialGame(['Alice', 'Bob'], 31, {
+      randomizeTurnOrder: false,
+    });
     state.round = 2;
     state.actionsRemainingThisTurn = 2;
     const [c0, c1, c2] = state.players[0].hand;
@@ -644,8 +656,9 @@ describe('Loan, Develop restrictions, Scout, and Wild card return', () => {
       discardCardIds: [c1.id, c2.id],
     });
 
-    expect(state.wildLocationStack).toHaveLength(3);
-    expect(state.wildIndustryStack).toHaveLength(3);
+    // 2P starts with 2 of each wild card -> 1 left after scouting
+    expect(state.wildLocationStack).toHaveLength(1);
+    expect(state.wildIndustryStack).toHaveLength(1);
     expect(state.players[0].hand.some((c) => c.kind === 'WILD_LOCATION')).toBe(
       true,
     );
@@ -680,7 +693,7 @@ describe('Loan, Develop restrictions, Scout, and Wild card return', () => {
       industryType: 'COTTON_MILL',
     });
 
-    expect(state.wildLocationStack).toHaveLength(4);
+    expect(state.wildLocationStack).toHaveLength(2);
     expect(state.players[0].discard).toHaveLength(discardBefore);
   });
 });
@@ -834,7 +847,9 @@ describe('Sanitization and legal action enumeration', () => {
   });
 
   it('enumerates valid legal actions and all returned actions execute cleanly', () => {
-    const state = createInitialGame(['Alice', 'Bob'], 77);
+    const state = createInitialGame(['Alice', 'Bob'], 77, {
+      randomizeTurnOrder: false,
+    });
     expect(getLegalActions(state, 'player_2')).toEqual([]);
 
     const legal = getLegalActions(state, 'player_1');
@@ -884,7 +899,9 @@ describe('Heuristic AI bot (chooseBotAction)', () => {
   });
 
   it('avoids taking a Loan late in the Rail Era', () => {
-    const state = createInitialGame(['Human', 'FoundryBot'], 101);
+    const state = createInitialGame(['Human', 'FoundryBot'], 101, {
+      randomizeTurnOrder: false,
+    });
     state.era = 'RAIL';
     state.round = 9;
     state.actionsRemainingThisTurn = 2;
@@ -1126,7 +1143,9 @@ describe('Rules edge-case verification audit', () => {
   });
 
   it('enforces overbuilding own tiles and blocks opponent Coal/Iron overbuild whenever any global board or market cube remains', () => {
-    let state = createInitialGame(['Alice', 'Bob'], 205);
+    let state = createInitialGame(['Alice', 'Bob'], 205, {
+      randomizeTurnOrder: false,
+    });
     state.players[0].money = 80;
     state.players[0].hand[0] = makeWildLocCard('WL_OVER');
     state.builtLinks.CANAL['BIRMINGHAM-OXFORD'] = 'player_1';
@@ -1158,7 +1177,9 @@ describe('Rules edge-case verification audit', () => {
     expect(afterOwnOverbuild.boardTiles[tileKey('BIRMINGHAM', 0)].level).toBe(2);
 
     // Opponent Iron Works L1 in Coalbrookdale: market is empty, BUT another Iron Works on the board still has 1 iron cube -> MUST reject
-    let ironState = createInitialGame(['Alice', 'Bob'], 206);
+    let ironState = createInitialGame(['Alice', 'Bob'], 206, {
+      randomizeTurnOrder: false,
+    });
     ironState.players[0].money = 80;
     ironState.players[0].hand[0] = makeWildLocCard('WL_IRON');
     ironState.builtLinks.CANAL['SHREWSBURY-COALBROOKDALE'] = 'player_1';
@@ -1356,5 +1377,115 @@ describe('Rules edge-case verification audit', () => {
     // In a 4P game, Nottingham is active (merchantLinkVp = 2)
     const state4p = createInitialGame(['A', 'B', 'C', 'D'], 209);
     expect(calculateRouteVp(state4p, 'DERBY-NOTTINGHAM')).toBe(2);
+  });
+});
+
+describe('2, 3, and 4 player scaling setup', () => {
+  it('configures exact deck counts, wild stacks, active merchant ports, colors, and era rounds for 2P, 3P, and 4P', () => {
+    const g2 = createInitialGame(['Alice', 'Bob'], 301);
+    const g3 = createInitialGame(['Alice', 'Bob', 'Clara'], 302);
+    const g4 = createInitialGame(['Alice', 'Bob', 'Clara', 'David'], 303);
+
+    // Distinct colors, £17 starting money, income space 10 (£0 income)
+    expect(g2.players.map((p) => p.color)).toEqual(['RED', 'YELLOW']);
+    expect(g3.players.map((p) => p.color)).toEqual(['RED', 'YELLOW', 'PURPLE']);
+    expect(g4.players.map((p) => p.color)).toEqual([
+      'RED',
+      'YELLOW',
+      'PURPLE',
+      'TEAL',
+    ]);
+    for (const game of [g2, g3, g4]) {
+      for (const p of game.players) {
+        expect(p.money).toBe(17);
+        expect(p.incomeSpaces).toBe(10);
+        expect(getIncomeLevelFromSpaces(p.incomeSpaces)).toBe(0);
+      }
+    }
+
+    // Rounds per era: 10 (2P), 9 (3P), 8 (4P)
+    expect(g2.maxRounds).toBe(10);
+    expect(g3.maxRounds).toBe(9);
+    expect(g4.maxRounds).toBe(8);
+
+    // Wild Location & Wild Industry counts equal playerCount
+    expect(g2.wildLocationStack).toHaveLength(2);
+    expect(g2.wildIndustryStack).toHaveLength(2);
+    expect(g3.wildLocationStack).toHaveLength(3);
+    expect(g3.wildIndustryStack).toHaveLength(3);
+    expect(g4.wildLocationStack).toHaveLength(4);
+    expect(g4.wildIndustryStack).toHaveLength(4);
+
+    // Exact deck sizes (40 / 54 / 64 total) and minPlayers filtering
+    const allCards = (g: GameState) => [
+      ...g.drawDeck,
+      ...g.players.flatMap((p) => [...p.hand, ...p.discard]),
+    ];
+    expect(allCards(g2)).toHaveLength(40);
+    expect(
+      allCards(g2).every((c) => 'minPlayers' in c && c.minPlayers <= 2),
+    ).toBe(true);
+    expect(allCards(g3)).toHaveLength(54);
+    expect(
+      allCards(g3).every((c) => 'minPlayers' in c && c.minPlayers <= 3),
+    ).toBe(true);
+    expect(allCards(g4)).toHaveLength(64);
+
+    // Active merchant ports:
+    // 2P: 5 spaces (Shrewsbury, Gloucester, Oxford — NO Warrington or Nottingham)
+    const portsOf = (g: GameState) =>
+      new Set(Object.values(g.merchantSpaces).map((s) => s.merchantId));
+    expect(Object.keys(g2.merchantSpaces)).toHaveLength(5);
+    expect(portsOf(g2).has('WARRINGTON')).toBe(false);
+    expect(portsOf(g2).has('NOTTINGHAM')).toBe(false);
+
+    // 3P: 7 spaces (+ Warrington, NO Nottingham)
+    expect(Object.keys(g3.merchantSpaces)).toHaveLength(7);
+    expect(portsOf(g3).has('WARRINGTON')).toBe(true);
+    expect(portsOf(g3).has('NOTTINGHAM')).toBe(false);
+
+    // 4P: 9 spaces (+ Warrington & Nottingham)
+    expect(Object.keys(g4.merchantSpaces)).toHaveLength(9);
+    expect(portsOf(g4).has('WARRINGTON')).toBe(true);
+    expect(portsOf(g4).has('NOTTINGHAM')).toBe(true);
+  });
+
+  it('randomizes initial turn order across seeds and supports consecutive AI bot turns in 4P games', () => {
+    const orders = new Set<string>();
+    for (let seed = 1; seed <= 12; seed++) {
+      const g = createInitialGame(['P1', 'P2', 'P3', 'P4'], seed);
+      expect([...g.turnOrder].sort()).toEqual([
+        'player_1',
+        'player_2',
+        'player_3',
+        'player_4',
+      ]);
+      orders.add(g.turnOrder.join(','));
+    }
+    expect(orders.size).toBeGreaterThan(1);
+
+    // Play a complete 4-player Round 1 with consecutive AI bot turns and verify Round 2 turn order recalculation
+    let state = createInitialGame(
+      ['You', 'FoundryBot', 'IronBot', 'CanalBot'],
+      404,
+      { randomizeTurnOrder: false },
+    );
+    // Human passes (£0), bots take actions automatically
+    state = applyAction(state, {
+      type: 'PASS',
+      playerId: 'player_1',
+      cardId: state.players[0].hand[0].id,
+    });
+    for (let i = 0; i < 3; i++) {
+      const botId = state.turnOrder[state.currentTurnIndex];
+      const botAct = chooseBotAction(state, botId);
+      state = applyAction(state, botAct);
+    }
+
+    expect(state.round).toBe(2);
+    expect(state.actionsRemainingThisTurn).toBe(2);
+    expect(state.turnOrder).toHaveLength(4);
+    expect(state.players.every((p) => p.moneySpentThisRound === 0)).toBe(true);
+    expect(state.players.every((p) => p.hand.length === 8)).toBe(true);
   });
 });

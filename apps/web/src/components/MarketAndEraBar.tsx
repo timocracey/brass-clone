@@ -12,10 +12,13 @@ export type GameMode = 'HOTSEAT' | 'SOLO_BOT' | 'MULTIPLAYER';
 interface MarketAndEraBarProps {
   publicState: PublicGameState | null;
   gameMode: GameMode;
+  playerCount: 2 | 3 | 4;
   isBotThinking: boolean;
+  thinkingBotName?: string | null;
   mpRoom?: PublicRoomSummary | null;
   mpConnected?: boolean;
   onChangeGameMode: (mode: GameMode) => void;
+  onChangePlayerCount: (count: 2 | 3 | 4) => void;
   onNewGame: () => void;
   onLeaveRoom?: () => void;
   onOpenScoreboard?: () => void;
@@ -124,10 +127,13 @@ function MarketWidget({ title, accent, track }: MarketWidgetProps) {
 export function MarketAndEraBar({
   publicState,
   gameMode,
+  playerCount,
   isBotThinking,
+  thinkingBotName,
   mpRoom,
   mpConnected,
   onChangeGameMode,
+  onChangePlayerCount,
   onNewGame,
   onLeaveRoom,
   onOpenScoreboard,
@@ -299,7 +305,7 @@ export function MarketAndEraBar({
                   : 'text-stone-400 hover:text-stone-200'
               }`}
             >
-              2P Hotseat
+              Hotseat
             </button>
             <button
               type="button"
@@ -310,7 +316,7 @@ export function MarketAndEraBar({
                   : 'text-stone-400 hover:text-stone-200'
               }`}
             >
-              Solo vs. Bot
+              Solo vs. Bots
             </button>
             <button
               type="button"
@@ -325,9 +331,37 @@ export function MarketAndEraBar({
             </button>
           </div>
 
+          {gameMode !== 'MULTIPLAYER' && (
+            <div
+              className="flex items-center rounded-lg border border-stone-700 bg-stone-900 p-0.5 text-xs"
+              role="group"
+              aria-label="Player Count"
+            >
+              {([2, 3, 4] as const).map((cnt) => (
+                <button
+                  key={cnt}
+                  type="button"
+                  onClick={() => onChangePlayerCount(cnt)}
+                  title={
+                    gameMode === 'SOLO_BOT'
+                      ? `You + ${cnt - 1} AI Bot${cnt - 1 > 1 ? 's' : ''}`
+                      : `${cnt}-Player Local Hotseat`
+                  }
+                  className={`rounded-md px-2 py-1.5 font-mono font-semibold transition ${
+                    playerCount === cnt
+                      ? 'bg-stone-700 text-amber-200 ring-1 ring-amber-500/40'
+                      : 'text-stone-400 hover:text-stone-200'
+                  }`}
+                >
+                  {cnt}P
+                </button>
+              ))}
+            </div>
+          )}
+
           {isBotThinking && (
             <span className="animate-pulse rounded-md border border-cyan-500/50 bg-cyan-950/60 px-2.5 py-1.5 text-xs font-semibold text-cyan-200">
-              Bot thinking…
+              {thinkingBotName ? `${thinkingBotName} thinking…` : 'Bot thinking…'}
             </span>
           )}
 

@@ -750,6 +750,12 @@ export function BoardMap({
                 const boxHeight = MERCHANT_SPACE_HEIGHT + MERCHANT_BOX_PAD * 2;
                 const startSpacesX = -spacesSpan / 2;
 
+                const isPortActive = spaces.some(
+                  (_, spaceIndex) =>
+                    publicState.merchantSpaces[
+                      merchantSpaceKey(city.id, spaceIndex)
+                    ] !== undefined,
+                );
                 const merchantHasValidTarget = spaces.some((_, spaceIndex) =>
                   validMerchantSpaceKeys.has(
                     merchantSpaceKey(city.id, spaceIndex),
@@ -764,6 +770,7 @@ export function BoardMap({
                   <g
                     key={city.id}
                     transform={`translate(${city.x}, ${city.y})`}
+                    opacity={isPortActive ? 1 : 0.45}
                   >
                     {/* Outer Antique Gold/Brass Merchant Shield Plaque */}
                     <rect
@@ -772,10 +779,23 @@ export function BoardMap({
                       width={boxWidth}
                       height={boxHeight}
                       rx={10}
-                      fill="#18130d"
+                      fill={isPortActive ? '#18130d' : '#121110'}
                       fillOpacity={0.96}
-                      stroke={merchantHasValidTarget ? '#10b981' : '#d4a857'}
-                      strokeWidth={merchantHasValidTarget ? 3.2 : 2.8}
+                      stroke={
+                        !isPortActive
+                          ? '#57534e'
+                          : merchantHasValidTarget
+                            ? '#10b981'
+                            : '#d4a857'
+                      }
+                      strokeWidth={
+                        !isPortActive
+                          ? 1.8
+                          : merchantHasValidTarget
+                            ? 3.2
+                            : 2.8
+                      }
+                      strokeDasharray={isPortActive ? undefined : '5 3.5'}
                       filter={
                         merchantHasValidTarget ? 'url(#valid-glow)' : undefined
                       }
@@ -788,7 +808,7 @@ export function BoardMap({
                       height={boxHeight - 8}
                       rx={7}
                       fill="none"
-                      stroke="#7a5b30"
+                      stroke={isPortActive ? '#7a5b30' : '#44403c'}
                       strokeWidth={1}
                       opacity={0.75}
                     />
@@ -805,7 +825,7 @@ export function BoardMap({
                         cx={rx}
                         cy={ry}
                         r={2.1}
-                        fill="#d4a857"
+                        fill={isPortActive ? '#d4a857' : '#57534e'}
                         stroke="#2b1e0c"
                         strokeWidth={0.6}
                       />
@@ -820,14 +840,14 @@ export function BoardMap({
                       rx={5}
                       fill="#0e0b08"
                       fillOpacity={0.96}
-                      stroke="#c89d54"
+                      stroke={isPortActive ? '#c89d54' : '#57534e'}
                       strokeWidth={1.5}
                     />
                     <text
                       x={0}
                       y={-boxHeight / 2 + 0.5}
                       textAnchor="middle"
-                      fill="#fde68a"
+                      fill={isPortActive ? '#fde68a' : '#a8a29e'}
                       fontSize={12.5}
                       fontWeight={800}
                       letterSpacing="0.07em"

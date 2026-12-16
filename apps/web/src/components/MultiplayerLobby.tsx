@@ -17,12 +17,12 @@ interface MultiplayerLobbyProps {
   onCreateRoom: (params: {
     playerName: string;
     maxPlayers: 2 | 3 | 4;
-    includeBot: boolean;
+    botCount: number;
   }) => void;
   onJoinRoom: (params: { roomCode: string; playerName: string }) => void;
   onReconnectSaved: () => void;
   onDiscardSaved: () => void;
-  onStartGame: () => void;
+  onStartGame: (fillWithBots?: boolean) => void;
   onLeaveRoom: () => void;
   onBackToLocal: () => void;
 }
@@ -47,7 +47,7 @@ export function MultiplayerLobby({
     () => savedSession?.playerName ?? 'Industrialist',
   );
   const [maxPlayers, setMaxPlayers] = useState<2 | 3 | 4>(2);
-  const [includeBot, setIncludeBot] = useState(false);
+  const [botCount, setBotCount] = useState<number>(0);
 
   const [joinName, setJoinName] = useState(
     () => savedSession?.playerName ?? 'Magnate',
@@ -63,7 +63,7 @@ export function MultiplayerLobby({
     onCreateRoom({
       playerName: createName.trim(),
       maxPlayers,
-      includeBot,
+      botCount: Math.min(botCount, maxPlayers - 1),
     });
   };
 
@@ -308,14 +308,28 @@ export function MultiplayerLobby({
                   : 'Waiting for the room host to start the match (or for all seats to fill).'}
             </p>
             {isHost && (
-              <button
-                type="button"
-                disabled={!canHostStart || busy || !connected}
-                onClick={onStartGame}
-                className="rounded-lg border border-emerald-400/70 bg-emerald-600/30 px-4 py-2 text-xs font-bold text-emerald-100 transition hover:bg-emerald-600/50 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {busy ? 'Starting…' : `Start Game (${room.seats.length}P)`}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {room.seats.length < room.maxPlayers && (
+                  <button
+                    type="button"
+                    disabled={busy || !connected}
+                    onClick={() => onStartGame(true)}
+                    className="rounded-lg border border-cyan-400/70 bg-cyan-600/25 px-4 py-2 text-xs font-bold text-cyan-100 transition hover:bg-cyan-600/45 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {busy
+                      ? 'Starting…'
+                      : `Fill ${room.maxPlayers - room.seats.length} Open Seat${room.maxPlayers - room.seats.length > 1 ? 's' : ''} with Bots & Start`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={!canHostStart || busy || !connected}
+                  onClick={() => onStartGame(false)}
+                  className="rounded-lg border border-emerald-400/70 bg-emerald-600/30 px-4 py-2 text-xs font-bold text-emerald-100 transition hover:bg-emerald-600/50 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {busy ? 'Starting…' : `Start Game (${room.seats.length}P)`}
+                </button>
+              </div>
             )}
           </div>
 
@@ -407,7 +421,10 @@ export function MultiplayerLobby({
                     <button
                       key={count}
                       type="button"
-                      onClick={() => setMaxPlayers(count)}
+                      onClick={() => {
+                        setMaxPlayers(count);
+                        setBotCount((prev) => Math.min(prev, count - 1));
+                      }}
                       className={`rounded-lg border px-3 py-2 font-semibold transition ${
                         maxPlayers === count
                           ? 'border-amber-400 bg-amber-500/20 text-amber-200'
@@ -420,18 +437,27 @@ export function MultiplayerLobby({
                 </div>
               </div>
 
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-stone-800 bg-stone-950/70 px-3 py-2.5 text-xs text-stone-300">
-                <input
-                  type="checkbox"
-                  checked={includeBot}
-                  onChange={(e) => setIncludeBot(e.target.checked)}
-                  className="h-4 w-4 rounded border-stone-600 bg-stone-900 accent-cyan-500"
-                />
-                <span>
-                  Include <strong className="text-cyan-300">FoundryBot</strong>{' '}
-                  in Seat 2
+              <div className="flex flex-col gap-1.5 text-xs">
+                <span className="font-semibold text-stone-300">
+                  Pre-Fill AI Bots (0–{maxPlayers - 1})
                 </span>
-              </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {Array.from({ length: maxPlayers }, (_, n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setBotCount(n)}
+                      className={`rounded-lg border px-3 py-1.5 font-semibold transition ${
+                        botCount === n
+                          ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                          : 'border-stone-700 bg-stone-950 text-stone-400 hover:border-stone-500 hover:text-stone-200'
+                      }`}
+                    >
+                      {n === 0 ? 'No Bots' : `${n} Bot${n > 1 ? 's' : ''}`}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               <button
                 type="submit"

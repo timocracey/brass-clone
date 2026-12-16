@@ -2,6 +2,8 @@ export type Era = 'CANAL' | 'RAIL';
 
 export type GamePhase = 'ACTIVE' | 'GAME_OVER';
 
+export type PlayerColor = 'RED' | 'YELLOW' | 'PURPLE' | 'TEAL';
+
 export type IndustryType =
   | 'COTTON_MILL'
   | 'COAL_MINE'
@@ -167,6 +169,7 @@ export type PlayerMat = Record<IndustryType, IndustryTileDef[]>;
 export interface PlayerState {
   id: string;
   name: string;
+  color: PlayerColor;
   money: number;
   incomeSpaces: number;
   vp: number;
@@ -289,6 +292,7 @@ export type GameAction =
 export interface PublicOpponentState {
   id: string;
   name: string;
+  color: PlayerColor;
   money: number;
   incomeSpaces: number;
   vp: number;

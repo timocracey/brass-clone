@@ -12,6 +12,7 @@ export interface CreateRoomPayload {
   playerName: string;
   maxPlayers: 2 | 3 | 4;
   includeBot?: boolean;
+  botCount?: number;
 }
 
 export interface JoinRoomPayload {
@@ -23,6 +24,7 @@ export interface JoinRoomPayload {
 export interface StartGamePayload {
   roomCode: string;
   playerId: string;
+  fillWithBots?: boolean;
 }
 
 export interface SubmitActionPayload {
@@ -171,6 +173,7 @@ io.on('connection', (socket) => {
           playerName: payload.playerName,
           maxPlayers: payload.maxPlayers,
           includeBot: payload.includeBot,
+          botCount: payload.botCount,
           socketId: socket.id,
         });
         socket.join(result.room.roomCode);
@@ -248,6 +251,7 @@ io.on('connection', (socket) => {
           payload.roomCode,
           payload.playerId,
           socket.id,
+          Boolean(payload.fillWithBots),
         );
         broadcastRoomState(room);
         scheduleBotIfNeeded(room);

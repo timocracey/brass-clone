@@ -53,11 +53,20 @@ interface TurnSnapshot {
   logCount: number;
 }
 
-const BOT_PLAYER_ID = 'player_2';
-const HOTSEAT_NAMES = ['Player 1', 'Player 2'];
-const SOLO_BOT_NAMES = ['Player 1', 'FoundryBot'];
+const HOTSEAT_NAMES = ['Player 1', 'Player 2', 'Player 3', 'Player 4'];
+const SOLO_BOT_NAMES = ['You', 'FoundryBot', 'IronBot', 'CanalBot'];
 
-function createInitialLogs(mode: 'HOTSEAT' | 'SOLO_BOT'): GameLogEntry[] {
+function getLocalPlayerNames(
+  mode: 'HOTSEAT' | 'SOLO_BOT',
+  count: 2 | 3 | 4,
+): string[] {
+  return (mode === 'SOLO_BOT' ? SOLO_BOT_NAMES : HOTSEAT_NAMES).slice(0, count);
+}
+
+function createInitialLogs(
+  mode: 'HOTSEAT' | 'SOLO_BOT',
+  playerCount: 2 | 3 | 4,
+): GameLogEntry[] {
   return [
     {
       id: 1,
@@ -66,19 +75,22 @@ function createInitialLogs(mode: 'HOTSEAT' | 'SOLO_BOT'): GameLogEntry[] {
       kind: 'system',
       message:
         mode === 'SOLO_BOT'
-          ? 'Started Solo vs. FoundryBot game. Canal Era Round 1: each player takes 1 action.'
-          : 'Started 2-player local hotseat game. Canal Era Round 1: each player takes 1 action.',
+          ? `Started ${playerCount}-player Solo vs. ${playerCount - 1} AI Bot${playerCount - 1 > 1 ? 's' : ''} match. Canal Era Round 1: 1 action per player.`
+          : `Started ${playerCount}-player local hotseat game. Canal Era Round 1: 1 action per player.`,
     },
   ];
 }
 
 export function App() {
   const [gameMode, setGameMode] = useState<GameMode>('HOTSEAT');
+  const [localPlayerCount, setLocalPlayerCount] = useState<2 | 3 | 4>(2);
   const [gameSeed, setGameSeed] = useState(1);
   const [gameState, setGameState] = useState<GameState>(() =>
-    createInitialGame(HOTSEAT_NAMES, 1),
+    createInitialGame(getLocalPlayerNames('HOTSEAT', 2), 1),
   );
-  const [viewingPlayerId, setViewingPlayerId] = useState<string>('player_1');
+  const [viewingPlayerId, setViewingPlayerId] = useState<string>(
+    () => gameState.turnOrder[0],
+  );
   const [passAndPlay, setPassAndPlay] = useState<boolean>(true);
 
   const [turnSnapshot, setTurnSnapshot] = useState<TurnSnapshot | null>(null);
@@ -88,7 +100,7 @@ export function App() {
   const [actionsTakenThisTurn, setActionsTakenThisTurn] = useState<number>(0);
 
   const [logs, setLogs] = useState<GameLogEntry[]>(() =>
-    createInitialLogs('HOTSEAT'),
+    createInitialLogs('HOTSEAT', 2),
   );
   const [nextLogId, setNextLogId] = useState<number>(2);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -272,10 +284,12 @@ export function App() {
     ? activePublicState.turnOrder[activePublicState.currentTurnIndex]
     : '';
 
+  const localActivePlayerId = gameState.turnOrder[gameState.currentTurnIndex];
+
   const isLocalBotTurn =
     gameMode === 'SOLO_BOT' &&
     gameState.phase === 'ACTIVE' &&
-    gameState.turnOrder[gameState.currentTurnIndex] === BOT_PLAYER_ID;
+    localActivePlayerId !== 'player_1';
 
   const isMpBotTurn = Boolean(
     isMultiplayer &&
@@ -283,6 +297,14 @@ export function App() {
       mpPublicState.phase === 'ACTIVE' &&
       mpRoom?.seats.find((s) => s.playerId === activePlayerId)?.isBot,
   );
+
+  const thinkingBotName = isLocalBotTurn
+    ? (gameState.players.find((p) => p.id === localActivePlayerId)?.name ??
+      localActivePlayerId)
+    : isMpBotTurn
+      ? (mpRoom?.seats.find((s) => s.playerId === activePlayerId)?.playerName ??
+        activePlayerId)
+      : null;
 
   const isViewingActivePlayer = isMultiplayer
     ? Boolean(
@@ -336,18 +358,22 @@ export function App() {
     }
   }, [activePublicState, summaryCount, activePhase]);
 
-  const startFreshLocalGame = (mode: 'HOTSEAT' | 'SOLO_BOT') => {
+  const startFreshLocalGame = (
+    mode: 'HOTSEAT' | 'SOLO_BOT',
+    count: 2 | 3 | 4 = localPlayerCount,
+  ) => {
     const nextSeed = gameSeed + 1;
-    const names = mode === 'SOLO_BOT' ? SOLO_BOT_NAMES : HOTSEAT_NAMES;
+    const names = getLocalPlayerNames(mode, count);
     const fresh = createInitialGame(names, nextSeed);
     setGameMode(mode);
+    setLocalPlayerCount(count);
     setGameSeed(nextSeed);
     setGameState(fresh);
     setViewingPlayerId(mode === 'SOLO_BOT' ? 'player_1' : fresh.turnOrder[0]);
     setTurnSnapshot(null);
     setPrevTurnSnapshot(null);
     setActionsTakenThisTurn(0);
-    setLogs(createInitialLogs(mode));
+    setLogs(createInitialLogs(mode, count));
     setNextLogId(2);
     setValidationError(null);
     seenSummaryCountRef.current = 0;
@@ -357,7 +383,12 @@ export function App() {
 
   const handleNewGame = () => {
     if (gameMode === 'MULTIPLAYER') return;
-    startFreshLocalGame(gameMode);
+    startFreshLocalGame(gameMode, localPlayerCount);
+  };
+
+  const handleChangePlayerCount = (count: 2 | 3 | 4) => {
+    if (count === localPlayerCount || gameMode === 'MULTIPLAYER') return;
+    startFreshLocalGame(gameMode, count);
   };
 
   const handleChangeGameMode = (mode: GameMode) => {
@@ -375,14 +406,14 @@ export function App() {
     setMpRoom(null);
     setMpPublicState(null);
     setMpSession(null);
-    startFreshLocalGame(mode);
+    startFreshLocalGame(mode, localPlayerCount);
   };
 
   // Multiplayer Lobby handlers
   const handleCreateRoom = async (params: {
     playerName: string;
     maxPlayers: 2 | 3 | 4;
-    includeBot: boolean;
+    botCount: number;
   }) => {
     const socket = socketRef.current;
     if (!socket || !mpConnected) {
@@ -392,7 +423,12 @@ export function App() {
     setMpBusy(true);
     setMpError(null);
     try {
-      const res = await emitCreateRoom(socket, params);
+      const res = await emitCreateRoom(socket, {
+        playerName: params.playerName,
+        maxPlayers: params.maxPlayers,
+        botCount: params.botCount,
+        includeBot: params.botCount > 0,
+      });
       const nextSession: MultiplayerSession = {
         roomCode: res.roomCode,
         playerId: res.playerId,
@@ -473,7 +509,7 @@ export function App() {
     setSavedSession(null);
   };
 
-  const handleStartMpGame = async () => {
+  const handleStartMpGame = async (fillWithBots = false) => {
     const socket = socketRef.current;
     if (!socket || !mpSession) return;
     setMpBusy(true);
@@ -482,6 +518,7 @@ export function App() {
       await emitStartGame(socket, {
         roomCode: mpSession.roomCode,
         playerId: mpSession.playerId,
+        fillWithBots,
       });
     } catch (err) {
       const msg =
@@ -645,9 +682,10 @@ export function App() {
     if (!isLocalBotTurn) return;
 
     const timer = window.setTimeout(() => {
-      const botAction = chooseBotAction(gameState, BOT_PLAYER_ID);
+      const botId = gameState.turnOrder[gameState.currentTurnIndex];
+      const botAction = chooseBotAction(gameState, botId);
       executeActionRef.current(botAction);
-    }, 600);
+    }, 550);
 
     return () => window.clearTimeout(timer);
   }, [isLocalBotTurn, gameState]);
@@ -1309,10 +1347,13 @@ export function App() {
       <MarketAndEraBar
         publicState={activePublicState}
         gameMode={gameMode}
+        playerCount={localPlayerCount}
         isBotThinking={isLocalBotTurn || isMpBotTurn}
+        thinkingBotName={thinkingBotName}
         mpRoom={mpRoom}
         mpConnected={mpConnected}
         onChangeGameMode={handleChangeGameMode}
+        onChangePlayerCount={handleChangePlayerCount}
         onNewGame={handleNewGame}
         onLeaveRoom={handleLeaveMpRoom}
         onOpenScoreboard={() => {
@@ -1357,8 +1398,8 @@ export function App() {
           }}
           onReconnectSaved={handleReconnectSaved}
           onDiscardSaved={handleDiscardSaved}
-          onStartGame={() => {
-            void handleStartMpGame();
+          onStartGame={(fillWithBots) => {
+            void handleStartMpGame(fillWithBots);
           }}
           onLeaveRoom={handleLeaveMpRoom}
           onBackToLocal={() => handleChangeGameMode('HOTSEAT')}

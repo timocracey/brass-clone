@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   ALL_INDUSTRY_TYPES,
   getIncomeLevelFromSpaces,
@@ -15,6 +16,7 @@ import {
 } from '../uiUtils';
 import type { ActionPreview } from '../actionPreview';
 import type { ActionMode } from './BoardMap';
+import { PlayerMatModal } from './PlayerMatModal';
 
 export interface BuildChoicePrompt {
   cityId: CityId;
@@ -115,6 +117,11 @@ export function PlayerDashboard({
   const palette = getPlayerPalette(viewer.id);
   const incomeLevel = getIncomeLevelFromSpaces(viewer.incomeSpaces);
   const activePlayerId = publicState.turnOrder[publicState.currentTurnIndex];
+
+  const [matModal, setMatModal] = useState<{
+    open: boolean;
+    industry: IndustryType | null;
+  }>({ open: false, industry: null });
 
   const getStepInstruction = (): string => {
     if (publicState.phase === 'GAME_OVER') {
@@ -286,6 +293,80 @@ export function PlayerDashboard({
             Undo Last Action
           </button>
         </div>
+      </div>
+
+      {/* All Players Standings Strip (2–4 Players at a Glance) */}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {publicState.turnOrder.map((pid, orderIdx) => {
+          const isViewerRow = pid === viewer.id;
+          const opp = publicState.opponents.find((o) => o.id === pid);
+          const pData = isViewerRow
+            ? {
+                id: viewer.id,
+                name: viewer.name,
+                money: viewer.money,
+                incomeSpaces: viewer.incomeSpaces,
+                vp: viewer.vp,
+                moneySpentThisRound: viewer.moneySpentThisRound,
+                handCount: viewer.hand.length,
+              }
+            : opp;
+          if (!pData) return null;
+
+          const pPal = getPlayerPalette(pData.id);
+          const pInc = getIncomeLevelFromSpaces(pData.incomeSpaces);
+          const isTurn =
+            publicState.phase === 'ACTIVE' && pid === activePlayerId;
+
+          return (
+            <div
+              key={pid}
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] transition ${
+                isTurn
+                  ? `${pPal.border} bg-stone-950 ring-1 ring-stone-500/40`
+                  : 'border-stone-800/90 bg-stone-950/60'
+              }`}
+            >
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-[10px] text-stone-500">
+                  #{orderIdx + 1}
+                </span>
+                <span
+                  className="h-2.5 w-2.5 rounded-full"
+                  style={{ backgroundColor: pPal.stroke }}
+                />
+                <span className={`font-bold ${pPal.badgeText}`}>
+                  {pData.name}
+                </span>
+                {isViewerRow && (
+                  <span className="rounded bg-stone-800 px-1 text-[9px] font-semibold uppercase text-stone-400">
+                    Viewing
+                  </span>
+                )}
+                {isTurn && (
+                  <span className="rounded bg-emerald-500/20 px-1 text-[9px] font-bold uppercase text-emerald-300">
+                    Turn
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                <span className="text-amber-300">£{pData.money}</span>
+                <span
+                  className={pInc >= 0 ? 'text-emerald-300' : 'text-rose-400'}
+                >
+                  ({pInc >= 0 ? `+${pInc}` : pInc})
+                </span>
+                <span className="rounded bg-stone-900 px-1 text-stone-400">
+                  Sp £{pData.moneySpentThisRound}
+                </span>
+                <span className="font-bold text-stone-100">{pData.vp} VP</span>
+                <span className="text-stone-500" title="Cards in hand">
+                  • {pData.handCount}c
+                </span>
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       {/* Step-by-Step Guidance & Action Mode Bar */}
@@ -565,13 +646,26 @@ export function PlayerDashboard({
 
         {/* Unbuilt Industry Tile Stacks */}
         <div className="xl:col-span-6">
-          <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-stone-400">
-            <span>Industry Mat (Unbuilt Stacks)</span>
-            {actionMode === 'DEVELOP' && (
-              <span className="text-indigo-300">
-                Click stacks to queue for Develop
-              </span>
-            )}
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-stone-400">
+            <div className="flex items-center gap-2">
+              <span>Industry Mat (Unbuilt Stacks)</span>
+              {actionMode === 'DEVELOP' ? (
+                <span className="text-indigo-300">
+                  • Click stacks to queue for Develop
+                </span>
+              ) : (
+                <span className="hidden text-[10px] font-normal normal-case text-stone-500 sm:inline">
+                  Click any stack to inspect all levels
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setMatModal({ open: true, industry: null })}
+              className="rounded-md border border-amber-500/50 bg-amber-950/45 px-2.5 py-1 text-[10px] font-bold tracking-wider text-amber-200 uppercase transition hover:border-amber-400 hover:bg-amber-900/50"
+            >
+              View Full Player Mat
+            </button>
           </div>
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
             {ALL_INDUSTRY_TYPES.map((type) => {
@@ -594,9 +688,12 @@ export function PlayerDashboard({
                 <button
                   key={type}
                   type="button"
-                  disabled={!isDevelopMode || !nextTile}
                   onClick={() => {
-                    if (isDevelopMode) onToggleDevelopIndustry(type);
+                    if (isDevelopMode && nextTile) {
+                      onToggleDevelopIndustry(type);
+                    } else {
+                      setMatModal({ open: true, industry: type });
+                    }
                   }}
                   onMouseEnter={() => {
                     if (isDevelopMode && nextTile) {
@@ -604,16 +701,19 @@ export function PlayerDashboard({
                     }
                   }}
                   onMouseLeave={() => onHoverDevelopIndustry?.(null)}
-                  className={`flex flex-col justify-between rounded-lg border p-2 text-left transition ${
+                  title={
+                    isDevelopMode
+                      ? `Queue ${meta.label} for Develop`
+                      : `Click to inspect all ${meta.label} levels`
+                  }
+                  className={`flex flex-col justify-between rounded-lg border p-2 text-left transition cursor-pointer ${
                     meta.badgeClass
                   } ${
                     isDevelopMode && nextTile && !nextTile.cannotDevelop
-                      ? 'cursor-pointer hover:ring-1 hover:ring-indigo-400'
-                      : 'cursor-default'
+                      ? 'hover:ring-1 hover:ring-indigo-400'
+                      : 'hover:ring-1 hover:ring-amber-400/70'
                   } ${
-                    developQueuedCount > 0
-                      ? 'ring-2 ring-indigo-400'
-                      : ''
+                    developQueuedCount > 0 ? 'ring-2 ring-indigo-400' : ''
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -634,12 +734,13 @@ export function PlayerDashboard({
                           {nextTile.vp} VP / +{nextTile.incomeSpaces} Inc
                         </span>
                       </div>
-                      <div className="flex items-center justify-between text-[10px] opacity-80">
+                      <div className="flex items-center justify-between text-[10px] opacity-85">
                         <span>
                           Req: {nextTile.coalRequired}C {nextTile.ironRequired}I
                           {nextTile.beerToSell > 0
                             ? ` • Sell ${nextTile.beerToSell}B`
                             : ''}
+                          {` • ◆${nextTile.linkVp}`}
                         </span>
                         {nextTile.eraRestriction === 'RAIL_ONLY' && (
                           <span className="rounded bg-amber-500/20 px-1 text-[9px] text-amber-200">
@@ -652,11 +753,15 @@ export function PlayerDashboard({
                           </span>
                         )}
                       </div>
-                      <div className="mt-0.5 flex flex-wrap gap-1 font-mono text-[9px] opacity-75">
+                      <div className="mt-0.5 flex flex-wrap gap-1 font-mono text-[9px] opacity-80">
                         {Array.from(levelCounts.entries()).map(([lvl, cnt]) => (
                           <span
                             key={lvl}
-                            className="rounded bg-black/25 px-1 py-0.2"
+                            className={`rounded px-1 py-0.2 ${
+                              lvl === nextTile.level
+                                ? 'bg-emerald-500/25 font-bold text-emerald-200'
+                                : 'bg-black/25'
+                            }`}
                           >
                             L{lvl}×{cnt}
                           </span>
@@ -665,7 +770,7 @@ export function PlayerDashboard({
                     </div>
                   ) : (
                     <span className="mt-2 text-[11px] italic opacity-65">
-                      Stack exhausted
+                      Stack exhausted — click to view track
                     </span>
                   )}
                 </button>
@@ -674,6 +779,15 @@ export function PlayerDashboard({
           </div>
         </div>
       </div>
+
+      {matModal.open && (
+        <PlayerMatModal
+          publicState={publicState}
+          initialIndustry={matModal.industry}
+          pendingDevelopIndustries={pendingDevelopIndustries}
+          onClose={() => setMatModal({ open: false, industry: null })}
+        />
+      )}
     </section>
   );
 }
