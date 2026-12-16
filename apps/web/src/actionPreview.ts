@@ -3,6 +3,7 @@ import {
   EDGE_BY_ID,
   TILE_BY_ID,
   applyAction,
+  calculateRouteVp,
   consumeBeer,
   consumeCoal,
   consumeIron,
@@ -249,6 +250,14 @@ export function previewActionResources(
     } else {
       notes.push('Canal link costs £3 (no coal or beer needed).');
     }
+
+    const routeVpTotal = action.edgeIds.reduce(
+      (sum, id) => sum + calculateRouteVp(publicState, id),
+      0,
+    );
+    notes.push(
+      `Current era scoring value: +${routeVpTotal} VP (${action.edgeIds.length > 1 ? 'combined links' : 'this link'}).`,
+    );
 
     return {
       kind: 'ACTION',

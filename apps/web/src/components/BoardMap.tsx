@@ -3,6 +3,7 @@ import {
   CITY_BY_ID,
   ROUTE_EDGES,
   TILE_BY_ID,
+  calculateRouteVp,
   merchantSpaceKey,
   tileKey,
   type CityId,
@@ -719,16 +720,17 @@ export function BoardMap({
                               : 0.3
                         }
                       />
-                      {(isValidTarget || isPending) && (
-                        <g transform={`translate(${mid.x}, ${mid.y})`}>
-                          <circle
-                            r={7}
-                            fill={isPending ? '#facc15' : '#10b981'}
-                            stroke={isPending ? '#fef08a' : '#a7f3d0'}
-                            strokeWidth={2}
-                          />
-                        </g>
-                      )}
+                      {(isValidTarget || isPending) &&
+                        actionMode !== 'NETWORK' && (
+                          <g transform={`translate(${mid.x}, ${mid.y})`}>
+                            <circle
+                              r={7}
+                              fill={isPending ? '#facc15' : '#10b981'}
+                              stroke={isPending ? '#fef08a' : '#a7f3d0'}
+                              strokeWidth={2}
+                            />
+                          </g>
+                        )}
                     </>
                   )}
                 </g>
@@ -1223,6 +1225,77 @@ export function BoardMap({
               );
             })}
           </g>
+
+          {/* Live +X VP Route Preview Badges (shown only during NETWORK mode) */}
+          {actionMode === 'NETWORK' && (
+            <g>
+              {ROUTE_EDGES.map((edge) => {
+                const isAvailableInEra = edge.eras.includes(era);
+                const ownerId = activeBuiltLinks[edge.id];
+                if (!isAvailableInEra || ownerId) return null;
+
+                const isValidTarget = validNetworkEdgeIds.has(edge.id);
+                const isPending = pendingNetworkEdgeIds.includes(edge.id);
+                if (!isValidTarget && !isPending) return null;
+
+                const mid = edgeMidpoint(edge);
+                const routeVp = calculateRouteVp(publicState, edge.id);
+                const label = `+${routeVp} VP`;
+                const pillWidth = label.length >= 6 ? 58 : 52;
+                const pillHeight = 22;
+
+                return (
+                  <g
+                    key={`vp-${edge.id}`}
+                    transform={`translate(${mid.x}, ${mid.y})`}
+                    onClick={() => onEdgeClick(edge.id)}
+                    onMouseEnter={() => onHoverEdge?.(edge.id)}
+                    onMouseLeave={() => onHoverEdge?.(null)}
+                    className="cursor-pointer"
+                  >
+                    <rect
+                      x={-pillWidth / 2}
+                      y={-pillHeight / 2}
+                      width={pillWidth}
+                      height={pillHeight}
+                      rx={11}
+                      fill={isPending ? '#241c06' : '#081711'}
+                      fillOpacity={0.95}
+                      stroke={
+                        isPending
+                          ? '#facc15'
+                          : routeVp > 0
+                            ? '#fbbf24'
+                            : '#34d399'
+                      }
+                      strokeWidth={isPending || routeVp > 0 ? 2.2 : 1.8}
+                      filter="url(#valid-glow)"
+                    />
+                    <text
+                      x={0}
+                      y={4.2}
+                      textAnchor="middle"
+                      fill={
+                        isPending
+                          ? '#fef08a'
+                          : routeVp > 0
+                            ? '#fde68a'
+                            : '#a7f3d0'
+                      }
+                      fontSize={11.5}
+                      fontWeight={800}
+                      letterSpacing="0.02em"
+                      stroke="#090705"
+                      strokeWidth={2.4}
+                      paintOrder="stroke"
+                    >
+                      {label}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          )}
         </svg>
       </div>
     </div>

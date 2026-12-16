@@ -10,6 +10,7 @@ import {
 } from './data.js';
 import {
   applyAction,
+  calculateRouteVp,
   createInitialGame,
   getLegalActions,
   sanitizeStateForPlayer,
@@ -1307,5 +1308,53 @@ describe('Rules edge-case verification audit', () => {
 
     const pub = sanitizeStateForPlayer(state, 'player_1');
     expect(pub.eraSummaries).toEqual(state.eraSummaries);
+  });
+
+  it('calculates exact route VP from flipped industry tiles and active merchant link bonuses', () => {
+    const state = createInitialGame(['Alice', 'Bob'], 208);
+
+    // Unknown route returns 0
+    expect(calculateRouteVp(state, 'NO_SUCH_ROUTE')).toBe(0);
+
+    // 2P game: Oxford is active (merchantLinkVp = 2), Nottingham is inactive (4P+)
+    expect(calculateRouteVp(state, 'BIRMINGHAM-OXFORD')).toBe(2);
+    expect(calculateRouteVp(state, 'DERBY-NOTTINGHAM')).toBe(0);
+
+    // Unflipped tile in Birmingham does NOT contribute link VP
+    state.boardTiles[tileKey('BIRMINGHAM', 0)] = {
+      tileDefId: 'COTTON_MILL_1', // linkVp 1
+      ownerId: 'player_1',
+      industryType: 'COTTON_MILL',
+      level: 1,
+      flipped: false,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 0,
+      builtEra: 'CANAL',
+    };
+    expect(calculateRouteVp(state, 'BIRMINGHAM-OXFORD')).toBe(2);
+
+    // Flip Cotton Mill L1 (+1 linkVp) and add flipped Cotton Mill L2 in Birmingham (+2 linkVp) -> Birmingham = 3, Oxford = 2 -> total 5 VP
+    state.boardTiles[tileKey('BIRMINGHAM', 0)].flipped = true;
+    state.boardTiles[tileKey('BIRMINGHAM', 1)] = {
+      tileDefId: 'COTTON_MILL_2', // linkVp 2
+      ownerId: 'player_2',
+      industryType: 'COTTON_MILL',
+      level: 2,
+      flipped: true,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 0,
+      builtEra: 'CANAL',
+    };
+    expect(calculateRouteVp(state, 'BIRMINGHAM-OXFORD')).toBe(5);
+
+    // Also works directly on sanitized PublicGameState
+    const pub = sanitizeStateForPlayer(state, 'player_1');
+    expect(calculateRouteVp(pub, 'BIRMINGHAM-OXFORD')).toBe(5);
+
+    // In a 4P game, Nottingham is active (merchantLinkVp = 2)
+    const state4p = createInitialGame(['A', 'B', 'C', 'D'], 209);
+    expect(calculateRouteVp(state4p, 'DERBY-NOTTINGHAM')).toBe(2);
   });
 });

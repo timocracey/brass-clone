@@ -941,6 +941,42 @@ function discardPlayedCard(
   };
 }
 
+export function getCityLinkVpValue(
+  state: Pick<GameState, 'boardTiles' | 'merchantSpaces'>,
+  cityId: CityId,
+): number {
+  let total = 0;
+
+  for (const [key, tile] of Object.entries(state.boardTiles)) {
+    if (!tile.flipped) continue;
+    const parsed = parseTileKey(key);
+    if (parsed.cityId !== cityId) continue;
+    const def = TILE_BY_ID[tile.tileDefId];
+    if (def) {
+      total += def.linkVp;
+    }
+  }
+
+  const city = CITY_BY_ID[cityId];
+  if (city?.isMerchant && getActiveMerchantIds(state).includes(cityId)) {
+    total += city.merchantLinkVp ?? 0;
+  }
+
+  return total;
+}
+
+export function calculateRouteVp(
+  state: Pick<GameState, 'boardTiles' | 'merchantSpaces'>,
+  routeId: string,
+): number {
+  const edge = EDGE_BY_ID[routeId];
+  if (!edge) return 0;
+  return (
+    getCityLinkVpValue(state, edge.cityA) +
+    getCityLinkVpValue(state, edge.cityB)
+  );
+}
+
 function scoreEndOfEra(state: GameState): GameState {
   const linkVpByPlayer: Record<string, number> = {};
   const linksCountByPlayer: Record<string, number> = {};
@@ -1580,6 +1616,7 @@ export const IronAndCanalEngine = {
   getLegalActions,
   applyAction,
   sanitizeStateForPlayer,
+  calculateRouteVp,
   isConnected,
   getPersonalNetwork,
 } as const;

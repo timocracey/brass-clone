@@ -120,7 +120,9 @@ export function hasBoardPresence(state: GameState, playerId: string): boolean {
   return getPersonalNetwork(state, playerId).length > 0;
 }
 
-export function getActiveMerchantIds(state: GameState): CityId[] {
+export function getActiveMerchantIds(
+  state: Pick<GameState, 'merchantSpaces'>,
+): CityId[] {
   const ids = new Set<CityId>();
   for (const space of Object.values(state.merchantSpaces)) {
     if (CITY_BY_ID[space.merchantId]?.isMerchant) {
