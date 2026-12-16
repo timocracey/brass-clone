@@ -18,6 +18,7 @@ import {
   type SellTarget,
 } from '@brass-clone/engine';
 import { BoardMap, type ActionMode } from './components/BoardMap';
+import { EraSummaryModal } from './components/EraSummaryModal';
 import { GameLog, type GameLogEntry } from './components/GameLog';
 import { MarketAndEraBar, type GameMode } from './components/MarketAndEraBar';
 import { MultiplayerLobby } from './components/MultiplayerLobby';
@@ -25,6 +26,11 @@ import {
   PlayerDashboard,
   type BuildChoicePrompt,
 } from './components/PlayerDashboard';
+import {
+  previewActionResources,
+  previewCardOpportunities,
+  type ActionPreview,
+} from './actionPreview';
 import {
   clearSavedSession,
   createMultiplayerSocket,
@@ -121,6 +127,30 @@ export function App() {
     null,
   );
 
+  // Hover preview targets & Era Summary modal state
+  const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
+  const [hoveredActionMode, setHoveredActionMode] = useState<Exclude<
+    ActionMode,
+    null
+  > | null>(null);
+  const [hoveredSlot, setHoveredSlot] = useState<{
+    cityId: CityId;
+    slotIndex: number;
+  } | null>(null);
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const [hoveredMerchantSpace, setHoveredMerchantSpace] = useState<{
+    merchantId: CityId;
+    spaceIndex: number;
+  } | null>(null);
+  const [hoveredBuildChoice, setHoveredBuildChoice] =
+    useState<IndustryType | null>(null);
+  const [hoveredDevelopIndustry, setHoveredDevelopIndustry] =
+    useState<IndustryType | null>(null);
+  const [summaryModalMode, setSummaryModalMode] = useState<
+    'CANAL_SUMMARY' | 'FINAL_SCOREBOARD' | null
+  >(null);
+  const seenSummaryCountRef = useRef<number>(0);
+
   useEffect(() => {
     mpSessionRef.current = mpSession;
   }, [mpSession]);
@@ -134,6 +164,13 @@ export function App() {
     setPendingScoutDiscardIds([]);
     setPendingSales([]);
     setSelectedSellTileKey(null);
+    setHoveredCardId(null);
+    setHoveredActionMode(null);
+    setHoveredSlot(null);
+    setHoveredEdgeId(null);
+    setHoveredMerchantSpace(null);
+    setHoveredBuildChoice(null);
+    setHoveredDevelopIndustry(null);
   };
 
   const clearSubSelections = () => {
@@ -143,6 +180,11 @@ export function App() {
     setPendingScoutDiscardIds([]);
     setPendingSales([]);
     setSelectedSellTileKey(null);
+    setHoveredSlot(null);
+    setHoveredEdgeId(null);
+    setHoveredMerchantSpace(null);
+    setHoveredBuildChoice(null);
+    setHoveredDevelopIndustry(null);
   };
 
   // Manage Socket.IO connection lifecycle while in MULTIPLAYER mode
@@ -277,6 +319,23 @@ export function App() {
     ? (mpRoom?.logs ?? [])
     : logs;
 
+  // Automatically open Era Summary / Final Scoreboard modal when an era finishes
+  const summaryCount = activePublicState?.eraSummaries.length ?? 0;
+  const activePhase = activePublicState?.phase;
+  useEffect(() => {
+    if (!activePublicState || summaryCount === 0) {
+      seenSummaryCountRef.current = 0;
+      setSummaryModalMode(null);
+      return;
+    }
+    if (summaryCount > seenSummaryCountRef.current) {
+      seenSummaryCountRef.current = summaryCount;
+      setSummaryModalMode(
+        activePhase === 'GAME_OVER' ? 'FINAL_SCOREBOARD' : 'CANAL_SUMMARY',
+      );
+    }
+  }, [activePublicState, summaryCount, activePhase]);
+
   const startFreshLocalGame = (mode: 'HOTSEAT' | 'SOLO_BOT') => {
     const nextSeed = gameSeed + 1;
     const names = mode === 'SOLO_BOT' ? SOLO_BOT_NAMES : HOTSEAT_NAMES;
@@ -291,6 +350,8 @@ export function App() {
     setLogs(createInitialLogs(mode));
     setNextLogId(2);
     setValidationError(null);
+    seenSummaryCountRef.current = 0;
+    setSummaryModalMode(null);
     resetPendingInputs();
   };
 
@@ -443,6 +504,8 @@ export function App() {
     setMpPublicState(null);
     setValidationError(null);
     setMpError(null);
+    seenSummaryCountRef.current = 0;
+    setSummaryModalMode(null);
     resetPendingInputs();
   };
 
@@ -739,6 +802,265 @@ export function App() {
     return keys;
   }, [actionMode, selectedCardId, selectedSellTileKey, legalForSelectedCard]);
 
+  // Compute exact resource consumption preview for hovered or selected cards/targets
+  const actionPreview: ActionPreview | null = useMemo(() => {
+    if (
+      !activePublicState ||
+      activePublicState.phase !== 'ACTIVE' ||
+      !isViewingActivePlayer
+    ) {
+      return null;
+    }
+
+    // 1. Hovering an industry option inside BuildChoicePrompt
+    if (selectedCardId && pendingBuildChoice && hoveredBuildChoice) {
+      return previewActionResources(activePublicState, {
+        type: 'BUILD',
+        playerId: activePlayerId,
+        cardId: selectedCardId,
+        cityId: pendingBuildChoice.cityId,
+        slotIndex: pendingBuildChoice.slotIndex,
+        industryType: hoveredBuildChoice,
+      });
+    }
+
+    // 2. Hovering a valid board slot in BUILD or SELL mode
+    if (selectedCardId && hoveredSlot) {
+      if (actionMode === 'BUILD') {
+        const matches = legalForSelectedCard.filter(
+          (a): a is Extract<GameAction, { type: 'BUILD' }> =>
+            a.type === 'BUILD' &&
+            a.cityId === hoveredSlot.cityId &&
+            a.slotIndex === hoveredSlot.slotIndex,
+        );
+        if (matches.length > 0) {
+          const base = previewActionResources(activePublicState, matches[0]);
+          if (base && matches.length > 1) {
+            return {
+              ...base,
+              notes: [
+                ...base.notes,
+                `Multiple industries valid here (${matches.map((m) => m.industryType).join(', ')}) — click to pick.`,
+              ],
+            };
+          }
+          return base;
+        }
+      } else if (actionMode === 'SELL') {
+        const match = legalForSelectedCard.find(
+          (a): a is Extract<GameAction, { type: 'SELL' }> =>
+            a.type === 'SELL' &&
+            a.sales.some(
+              (s) =>
+                s.cityId === hoveredSlot.cityId &&
+                s.slotIndex === hoveredSlot.slotIndex,
+            ),
+        );
+        if (match) {
+          const singleSale = match.sales.find(
+            (s) =>
+              s.cityId === hoveredSlot.cityId &&
+              s.slotIndex === hoveredSlot.slotIndex,
+          );
+          if (singleSale) {
+            return previewActionResources(activePublicState, {
+              type: 'SELL',
+              playerId: activePlayerId,
+              cardId: selectedCardId,
+              sales: [...pendingSales, singleSale],
+            });
+          }
+        }
+      }
+    }
+
+    // 3. Hovering a valid route edge in NETWORK mode
+    if (selectedCardId && actionMode === 'NETWORK' && hoveredEdgeId) {
+      if (
+        activePublicState.era === 'RAIL' &&
+        pendingNetworkEdgeIds.length === 1 &&
+        pendingNetworkEdgeIds[0] !== hoveredEdgeId
+      ) {
+        return previewActionResources(activePublicState, {
+          type: 'NETWORK',
+          playerId: activePlayerId,
+          cardId: selectedCardId,
+          edgeIds: [pendingNetworkEdgeIds[0], hoveredEdgeId],
+        });
+      }
+      return previewActionResources(activePublicState, {
+        type: 'NETWORK',
+        playerId: activePlayerId,
+        cardId: selectedCardId,
+        edgeIds: [hoveredEdgeId],
+      });
+    }
+
+    // 4. Hovering a valid merchant space in SELL mode
+    if (
+      selectedCardId &&
+      actionMode === 'SELL' &&
+      selectedSellTileKey &&
+      hoveredMerchantSpace
+    ) {
+      const { cityId, slotIndex } = parseTileKey(selectedSellTileKey);
+      return previewActionResources(activePublicState, {
+        type: 'SELL',
+        playerId: activePlayerId,
+        cardId: selectedCardId,
+        sales: [
+          ...pendingSales,
+          {
+            cityId,
+            slotIndex,
+            merchantId: hoveredMerchantSpace.merchantId,
+            spaceIndex: hoveredMerchantSpace.spaceIndex,
+          },
+        ],
+      });
+    }
+
+    // 5. Hovering an industry stack in DEVELOP mode
+    if (selectedCardId && actionMode === 'DEVELOP' && hoveredDevelopIndustry) {
+      const nextQueue =
+        pendingDevelopIndustries.length >= 2
+          ? [pendingDevelopIndustries[1], hoveredDevelopIndustry]
+          : [...pendingDevelopIndustries, hoveredDevelopIndustry];
+      const industries =
+        nextQueue.length === 1
+          ? ([nextQueue[0]] as [IndustryType])
+          : ([nextQueue[0], nextQueue[1]] as [IndustryType, IndustryType]);
+      return previewActionResources(activePublicState, {
+        type: 'DEVELOP',
+        playerId: activePlayerId,
+        cardId: selectedCardId,
+        industries,
+      });
+    }
+
+    // 6. Hovering an action mode button (Loan, Pass, Scout, Network, Develop)
+    if (selectedCardId && hoveredActionMode) {
+      if (hoveredActionMode === 'LOAN') {
+        return previewActionResources(activePublicState, {
+          type: 'LOAN',
+          playerId: activePlayerId,
+          cardId: selectedCardId,
+        });
+      }
+      if (hoveredActionMode === 'PASS') {
+        return previewActionResources(activePublicState, {
+          type: 'PASS',
+          playerId: activePlayerId,
+          cardId: selectedCardId,
+        });
+      }
+      if (hoveredActionMode === 'SCOUT') {
+        const sample = legalForSelectedCard.find((a) => a.type === 'SCOUT');
+        if (sample) return previewActionResources(activePublicState, sample);
+      }
+      if (hoveredActionMode === 'NETWORK') {
+        const sample = legalForSelectedCard.find((a) => a.type === 'NETWORK');
+        if (sample) return previewActionResources(activePublicState, sample);
+      }
+      if (hoveredActionMode === 'DEVELOP') {
+        const sample = legalForSelectedCard.find(
+          (a) => a.type === 'DEVELOP' && a.industries.length === 1,
+        );
+        if (sample) return previewActionResources(activePublicState, sample);
+      }
+    }
+
+    // 7. Pending confirmation preview (Develop queue, Sell queue, 1st Rail selected, Scout ready)
+    if (
+      selectedCardId &&
+      actionMode === 'DEVELOP' &&
+      pendingDevelopIndustries.length > 0
+    ) {
+      const industries =
+        pendingDevelopIndustries.length === 1
+          ? ([pendingDevelopIndustries[0]] as [IndustryType])
+          : ([pendingDevelopIndustries[0], pendingDevelopIndustries[1]] as [
+              IndustryType,
+              IndustryType,
+            ]);
+      return previewActionResources(activePublicState, {
+        type: 'DEVELOP',
+        playerId: activePlayerId,
+        cardId: selectedCardId,
+        industries,
+      });
+    }
+
+    if (selectedCardId && actionMode === 'SELL' && pendingSales.length > 0) {
+      return previewActionResources(activePublicState, {
+        type: 'SELL',
+        playerId: activePlayerId,
+        cardId: selectedCardId,
+        sales: pendingSales,
+      });
+    }
+
+    if (
+      selectedCardId &&
+      actionMode === 'NETWORK' &&
+      pendingNetworkEdgeIds.length === 1
+    ) {
+      return previewActionResources(activePublicState, {
+        type: 'NETWORK',
+        playerId: activePlayerId,
+        cardId: selectedCardId,
+        edgeIds: [pendingNetworkEdgeIds[0]],
+      });
+    }
+
+    if (
+      selectedCardId &&
+      actionMode === 'SCOUT' &&
+      pendingScoutDiscardIds.length === 2
+    ) {
+      return previewActionResources(activePublicState, {
+        type: 'SCOUT',
+        playerId: activePlayerId,
+        cardId: selectedCardId,
+        discardCardIds: [pendingScoutDiscardIds[0], pendingScoutDiscardIds[1]],
+      });
+    }
+
+    // 8. Card hover (or selected card before picking an action mode)
+    const targetCardId = hoveredCardId ?? (!actionMode ? selectedCardId : null);
+    if (targetCardId) {
+      const card = activePublicState.viewer.hand.find(
+        (c) => c.id === targetCardId,
+      );
+      if (card) {
+        return previewCardOpportunities(activePublicState, card, legalActions);
+      }
+    }
+
+    return null;
+  }, [
+    activePublicState,
+    isViewingActivePlayer,
+    activePlayerId,
+    selectedCardId,
+    actionMode,
+    pendingBuildChoice,
+    hoveredBuildChoice,
+    hoveredSlot,
+    hoveredEdgeId,
+    hoveredMerchantSpace,
+    hoveredDevelopIndustry,
+    hoveredActionMode,
+    hoveredCardId,
+    legalForSelectedCard,
+    legalActions,
+    pendingNetworkEdgeIds,
+    pendingDevelopIndustries,
+    pendingSales,
+    selectedSellTileKey,
+    pendingScoutDiscardIds,
+  ]);
+
   // Handlers
   const handleSelectCard = (cardId: string) => {
     if (!activePublicState) return;
@@ -993,7 +1315,30 @@ export function App() {
         onChangeGameMode={handleChangeGameMode}
         onNewGame={handleNewGame}
         onLeaveRoom={handleLeaveMpRoom}
+        onOpenScoreboard={() => {
+          if (!activePublicState || activePublicState.eraSummaries.length === 0)
+            return;
+          setSummaryModalMode(
+            activePublicState.phase === 'GAME_OVER'
+              ? 'FINAL_SCOREBOARD'
+              : 'CANAL_SUMMARY',
+          );
+        }}
       />
+
+      {activePublicState && summaryModalMode && (
+        <EraSummaryModal
+          publicState={activePublicState}
+          mode={summaryModalMode}
+          isMultiplayer={isMultiplayer}
+          onClose={() => setSummaryModalMode(null)}
+          onNewGameOrLobby={() => {
+            setSummaryModalMode(null);
+            if (isMultiplayer) handleLeaveMpRoom();
+            else handleNewGame();
+          }}
+        />
+      )}
 
       {isMultiplayer && !activePublicState ? (
         <MultiplayerLobby
@@ -1064,9 +1409,13 @@ export function App() {
                   validSellTileKeys={validSellTileKeys}
                   selectedSellTileKey={selectedSellTileKey}
                   validMerchantSpaceKeys={validMerchantSpaceKeys}
+                  actionPreview={actionPreview}
                   onSlotClick={handleSlotClick}
                   onEdgeClick={handleEdgeClick}
                   onMerchantSpaceClick={handleMerchantSpaceClick}
+                  onHoverSlot={setHoveredSlot}
+                  onHoverEdge={setHoveredEdgeId}
+                  onHoverMerchantSpace={setHoveredMerchantSpace}
                 />
               </div>
               <div className="lg:col-span-3">
@@ -1096,8 +1445,11 @@ export function App() {
               pendingSales={pendingSales}
               selectedSellTileKey={selectedSellTileKey}
               legalActionCountsByType={legalActionCountsByType}
+              actionPreview={actionPreview}
               onSelectCard={handleSelectCard}
+              onHoverCard={setHoveredCardId}
               onSelectActionMode={handleSelectActionMode}
+              onHoverActionMode={setHoveredActionMode}
               onConfirmBuildChoice={(ind) => {
                 if (!selectedCardId || !pendingBuildChoice) return;
                 executeAction({
@@ -1109,6 +1461,7 @@ export function App() {
                   industryType: ind,
                 });
               }}
+              onHoverBuildChoice={setHoveredBuildChoice}
               onConfirmSingleRail={() => {
                 if (!selectedCardId || pendingNetworkEdgeIds.length !== 1)
                   return;
@@ -1121,6 +1474,7 @@ export function App() {
               }}
               onCancelPendingNetwork={() => setPendingNetworkEdgeIds([])}
               onToggleDevelopIndustry={handleToggleDevelopIndustry}
+              onHoverDevelopIndustry={setHoveredDevelopIndustry}
               onConfirmDevelop={handleConfirmDevelop}
               onConfirmScout={handleConfirmScout}
               onConfirmSell={() => {

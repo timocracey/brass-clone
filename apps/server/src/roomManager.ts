@@ -141,6 +141,9 @@ export class RoomManager {
           connected: seat.isBot,
           socketId: null,
         }));
+        if (room.gameState && !room.gameState.eraSummaries) {
+          room.gameState.eraSummaries = [];
+        }
         this.rooms.set(code, room);
       }
     } catch (err) {

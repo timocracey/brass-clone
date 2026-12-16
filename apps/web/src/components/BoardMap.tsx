@@ -11,6 +11,7 @@ import {
   type PublicGameState,
   type RouteEdge,
 } from '@brass-clone/engine';
+import type { ActionPreview } from '../actionPreview';
 import {
   INDUSTRY_META,
   REGION_COLORS,
@@ -37,19 +38,25 @@ interface BoardMapProps {
   validSellTileKeys: Set<string>;
   selectedSellTileKey: string | null;
   validMerchantSpaceKeys: Set<string>;
+  actionPreview: ActionPreview | null;
   onSlotClick: (cityId: CityId, slotIndex: number) => void;
   onEdgeClick: (edgeId: string) => void;
   onMerchantSpaceClick: (merchantId: CityId, spaceIndex: number) => void;
+  onHoverSlot?: (target: { cityId: CityId; slotIndex: number } | null) => void;
+  onHoverEdge?: (edgeId: string | null) => void;
+  onHoverMerchantSpace?: (
+    target: { merchantId: CityId; spaceIndex: number } | null,
+  ) => void;
 }
 
-const SLOT_WIDTH = 26;
-const SLOT_HEIGHT = 20;
+const SLOT_WIDTH = 30;
+const SLOT_HEIGHT = 23;
 const SLOT_GAP = 4;
 
 function getCityRadius(totalSlots: number): number {
-  if (totalSlots === 1) return 30;
-  if (totalSlots === 2) return 40;
-  return 48;
+  if (totalSlots === 1) return 32;
+  if (totalSlots === 2) return 43;
+  return 52;
 }
 
 function getSlotPosition(
@@ -90,39 +97,82 @@ function getSlotPosition(
   };
 }
 
-function renderCubeIndicators(tile: PlacedIndustryTile) {
-  const items: { color: string; count: number }[] = [];
-  if (tile.coalRemaining > 0) {
-    items.push({ color: '#e4e4e7', count: tile.coalRemaining });
-  }
-  if (tile.ironRemaining > 0) {
-    items.push({ color: '#fb923c', count: tile.ironRemaining });
-  }
-  if (tile.beerRemaining > 0) {
-    items.push({ color: '#fbbf24', count: tile.beerRemaining });
-  }
-  if (items.length === 0) return null;
+function renderResourceBadge(tile: PlacedIndustryTile) {
+  let fill = '';
+  let textFill = '';
+  let border = '';
+  let count = 0;
+  let iconKind: 'cube' | 'barrel' = 'cube';
 
-  const entry = items[0];
-  const dots = Math.min(entry.count, 4);
-  const totalWidth = dots * 4.5 - 1;
-  const startX = (SLOT_WIDTH - totalWidth) / 2;
+  if (tile.coalRemaining > 0) {
+    fill = '#18181b';
+    border = '#d4d4d8';
+    textFill = '#fafafa';
+    count = tile.coalRemaining;
+    iconKind = 'cube';
+  } else if (tile.ironRemaining > 0) {
+    fill = '#431407';
+    border = '#fb923c';
+    textFill = '#fed7aa';
+    count = tile.ironRemaining;
+    iconKind = 'cube';
+  } else if (tile.beerRemaining > 0) {
+    fill = '#451a03';
+    border = '#fbbf24';
+    textFill = '#fde68a';
+    count = tile.beerRemaining;
+    iconKind = 'barrel';
+  }
+
+  if (count === 0) return null;
+
+  const badgeWidth = 22;
+  const badgeHeight = 10;
+  const bx = (SLOT_WIDTH - badgeWidth) / 2;
+  const by = 11.5;
 
   return (
-    <g transform={`translate(${startX}, 14.5)`}>
-      {Array.from({ length: dots }).map((_, idx) => (
+    <g transform={`translate(${bx}, ${by})`}>
+      <rect
+        width={badgeWidth}
+        height={badgeHeight}
+        rx={2.5}
+        fill={fill}
+        stroke={border}
+        strokeWidth={0.85}
+      />
+      {iconKind === 'cube' ? (
         <rect
-          key={idx}
-          x={idx * 4.5}
-          y={0}
-          width={3.5}
-          height={3.5}
-          rx={0.7}
-          fill={entry.color}
-          stroke="#0c0a09"
-          strokeWidth={0.5}
+          x={2.5}
+          y={2.5}
+          width={5}
+          height={5}
+          rx={0.9}
+          fill={border}
+          stroke="#09090b"
+          strokeWidth={0.4}
         />
-      ))}
+      ) : (
+        <ellipse
+          cx={5}
+          cy={5}
+          rx={2.7}
+          ry={3.1}
+          fill={border}
+          stroke="#09090b"
+          strokeWidth={0.4}
+        />
+      )}
+      <text
+        x={15}
+        y={7.8}
+        textAnchor="middle"
+        fill={textFill}
+        fontSize={7.8}
+        fontWeight={800}
+      >
+        {count}
+      </text>
     </g>
   );
 }
@@ -131,6 +181,12 @@ function edgeMidpoint(edge: RouteEdge): { x: number; y: number } {
   const a = CITY_BY_ID[edge.cityA];
   const b = CITY_BY_ID[edge.cityB];
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+function edgeAngleDeg(edge: RouteEdge): number {
+  const a = CITY_BY_ID[edge.cityA];
+  const b = CITY_BY_ID[edge.cityB];
+  return (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
 }
 
 function formatAllowedShort(industries: IndustryType[]): string {
@@ -146,9 +202,13 @@ export function BoardMap({
   validSellTileKeys,
   selectedSellTileKey,
   validMerchantSpaceKeys,
+  actionPreview,
   onSlotClick,
   onEdgeClick,
   onMerchantSpaceClick,
+  onHoverSlot,
+  onHoverEdge,
+  onHoverMerchantSpace,
 }: BoardMapProps) {
   const era = publicState.era;
   const activeBuiltLinks = publicState.builtLinks[era];
@@ -163,26 +223,37 @@ export function BoardMap({
           </span>
           {actionMode && (
             <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300 ring-1 ring-emerald-500/40">
-              Mode: {actionMode} — glowing green targets are valid
+              Mode: {actionMode} — hover glowing targets to preview cost
             </span>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-[11px] text-stone-400">
+          {era === 'CANAL' ? (
+            <span className="flex items-center gap-1.5 text-sky-300">
+              <span className="inline-block h-2 w-5 rounded-full border border-sky-300/70 bg-sky-500/80" />
+              Canal Waterway
+            </span>
+          ) : (
+            <span className="flex items-center gap-1.5 text-stone-300">
+              <span className="inline-block h-2 w-5 rounded-sm border border-stone-400 bg-stone-700 bg-[repeating-linear-gradient(90deg,#a8a29e_0_2px,transparent_2px_5px)]" />
+              Iron Rail Track
+            </span>
+          )}
           <span className="flex items-center gap-1">
             <span className="inline-block h-2.5 w-2.5 rounded-sm bg-emerald-400 shadow-[0_0_8px_#10b981]" />
             Valid Target
           </span>
           <span className="flex items-center gap-1">
-            <span className="inline-block h-2.5 w-2.5 rounded-sm bg-zinc-200" />
+            <span className="inline-block h-2.5 w-2.5 rounded-sm border border-zinc-300 bg-zinc-900" />
             Coal
           </span>
           <span className="flex items-center gap-1">
-            <span className="inline-block h-2.5 w-2.5 rounded-sm bg-orange-400" />
+            <span className="inline-block h-2.5 w-2.5 rounded-sm border border-orange-400 bg-orange-950" />
             Iron
           </span>
           <span className="flex items-center gap-1">
-            <span className="inline-block h-2.5 w-2.5 rounded-sm bg-amber-400" />
+            <span className="inline-block h-2.5 w-2.5 rounded-full border border-amber-400 bg-amber-950" />
             Beer
           </span>
           <span className="flex items-center gap-1">
@@ -194,6 +265,82 @@ export function BoardMap({
 
       {/* SVG Map Canvas */}
       <div className="relative flex-1 overflow-hidden bg-radial from-stone-900 via-stone-950 to-stone-950 p-2">
+        {/* Floating Resource Consumption Preview Overlay */}
+        {actionPreview && (
+          <div className="pointer-events-none absolute top-3 left-3 z-20 max-w-sm rounded-xl border border-emerald-500/50 bg-stone-950/92 px-3.5 py-2.5 text-xs shadow-2xl backdrop-blur-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-emerald-200">
+                {actionPreview.title}
+              </span>
+              <span className="rounded bg-stone-800 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-stone-400">
+                Preview
+              </span>
+            </div>
+            {actionPreview.subtitle && (
+              <p className="mt-0.5 text-[11px] text-stone-400">
+                {actionPreview.subtitle}
+              </p>
+            )}
+
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+              <span className="rounded border border-amber-500/40 bg-amber-950/50 px-1.5 py-0.5 text-amber-200">
+                Cost: £{actionPreview.moneyCost}
+              </span>
+              {actionPreview.moneyGain > 0 && (
+                <span className="rounded border border-emerald-500/40 bg-emerald-950/50 px-1.5 py-0.5 text-emerald-200">
+                  +£{actionPreview.moneyGain}
+                </span>
+              )}
+              {actionPreview.coal.total > 0 && (
+                <span className="rounded border border-zinc-500/50 bg-zinc-900 px-1.5 py-0.5 text-zinc-200">
+                  Coal: {actionPreview.coal.total}
+                  {actionPreview.coal.fromMarket > 0
+                    ? ` (${actionPreview.coal.fromMarket} Mkt £${actionPreview.coal.marketCost})`
+                    : ' (Mine)'}
+                </span>
+              )}
+              {actionPreview.iron.total > 0 && (
+                <span className="rounded border border-orange-500/50 bg-orange-950/50 px-1.5 py-0.5 text-orange-200">
+                  Iron: {actionPreview.iron.total}
+                  {actionPreview.iron.fromMarket > 0
+                    ? ` (${actionPreview.iron.fromMarket} Mkt £${actionPreview.iron.marketCost})`
+                    : ' (Works)'}
+                </span>
+              )}
+              {actionPreview.beer.total > 0 && (
+                <span className="rounded border border-amber-400/50 bg-amber-950/50 px-1.5 py-0.5 text-amber-200">
+                  Beer: {actionPreview.beer.total}
+                </span>
+              )}
+              {actionPreview.vpGain ? (
+                <span className="rounded border border-yellow-400/50 bg-yellow-950/50 px-1.5 py-0.5 text-yellow-200">
+                  +{actionPreview.vpGain} VP
+                </span>
+              ) : null}
+              {actionPreview.incomeSpacesDelta ? (
+                <span className="rounded border border-emerald-500/40 bg-emerald-950/40 px-1.5 py-0.5 text-emerald-300">
+                  +{actionPreview.incomeSpacesDelta} Inc Sp
+                </span>
+              ) : null}
+              {actionPreview.incomeLevelsDelta ? (
+                <span className="rounded border border-rose-500/40 bg-rose-950/40 px-1.5 py-0.5 text-rose-300">
+                  {actionPreview.incomeLevelsDelta} Inc Lvl
+                </span>
+              ) : null}
+            </div>
+
+            {actionPreview.notes.length > 0 && (
+              <div className="mt-1.5 space-y-0.5 text-[11px] text-stone-300">
+                {actionPreview.notes.map((note, idx) => (
+                  <p key={idx} className="leading-snug">
+                    • {note}
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         <svg
           viewBox="0 0 1360 1320"
           className="h-full max-h-[720px] w-full select-none"
@@ -220,7 +367,7 @@ export function BoardMap({
           {/* Subtle Blueprint Background */}
           <rect width="1360" height="1320" fill="url(#grid-dots)" opacity={0.65} />
 
-          {/* Route Edges */}
+          {/* Route Edges: Distinct Canal Waterway vs. Rail Track Styling */}
           <g>
             {ROUTE_EDGES.map((edge) => {
               const cityA = CITY_BY_ID[edge.cityA];
@@ -231,35 +378,8 @@ export function BoardMap({
               const isPending = pendingNetworkEdgeIds.includes(edge.id);
 
               const palette = ownerId ? getPlayerPalette(ownerId) : null;
-              const strokeColor = isPending
-                ? '#facc15'
-                : isValidTarget
-                  ? '#10b981'
-                  : palette
-                    ? palette.stroke
-                    : isAvailableInEra
-                      ? era === 'CANAL'
-                        ? '#155e75'
-                        : '#78716c'
-                      : '#292524';
-
-              const strokeWidth = ownerId
-                ? 6
-                : isValidTarget || isPending
-                  ? 5.5
-                  : isAvailableInEra
-                    ? 3.2
-                    : 1.6;
-
-              const dashArray = ownerId
-                ? undefined
-                : isAvailableInEra
-                  ? era === 'CANAL'
-                    ? '9 5'
-                    : '4 4'
-                  : '2 7';
-
               const mid = edgeMidpoint(edge);
+              const angle = edgeAngleDeg(edge);
               const canClick =
                 actionMode === 'NETWORK' && isAvailableInEra && !ownerId;
 
@@ -269,9 +389,15 @@ export function BoardMap({
                   onClick={() => {
                     if (canClick) onEdgeClick(edge.id);
                   }}
+                  onMouseEnter={() => {
+                    if (canClick) onHoverEdge?.(edge.id);
+                  }}
+                  onMouseLeave={() => {
+                    if (canClick) onHoverEdge?.(null);
+                  }}
                   className={canClick ? 'cursor-pointer' : undefined}
                 >
-                  {/* Wide transparent hit area for easy route clicking */}
+                  {/* Wide transparent hit area for easy route clicking/hovering */}
                   {canClick && (
                     <line
                       x1={cityA.x}
@@ -279,7 +405,7 @@ export function BoardMap({
                       x2={cityB.x}
                       y2={cityB.y}
                       stroke="transparent"
-                      strokeWidth={24}
+                      strokeWidth={26}
                     />
                   )}
 
@@ -291,46 +417,202 @@ export function BoardMap({
                       x2={cityB.x}
                       y2={cityB.y}
                       stroke={isPending ? '#facc15' : '#10b981'}
-                      strokeWidth={11}
-                      strokeOpacity={0.34}
+                      strokeWidth={13}
+                      strokeOpacity={0.36}
                       filter="url(#valid-glow)"
                     />
                   )}
 
-                  <line
-                    x1={cityA.x}
-                    y1={cityA.y}
-                    x2={cityB.x}
-                    y2={cityB.y}
-                    stroke={strokeColor}
-                    strokeWidth={strokeWidth}
-                    strokeDasharray={dashArray}
-                    strokeLinecap="round"
-                    opacity={isAvailableInEra || ownerId ? 0.95 : 0.35}
-                  />
-
-                  {/* Midpoint indicator for built links or valid network targets */}
-                  {(ownerId || isValidTarget || isPending) && (
-                    <g transform={`translate(${mid.x}, ${mid.y})`}>
-                      <circle
-                        r={6.5}
-                        fill={
+                  {ownerId && palette ? (
+                    era === 'CANAL' ? (
+                      /* Built CANAL Link: Blue Waterway with Player-Color Bank Accent & Barge Badge */
+                      <>
+                        {/* Outer player-colored canal banks */}
+                        <line
+                          x1={cityA.x}
+                          y1={cityA.y}
+                          x2={cityB.x}
+                          y2={cityB.y}
+                          stroke={palette.stroke}
+                          strokeWidth={12}
+                          strokeLinecap="round"
+                          opacity={0.9}
+                        />
+                        {/* Deep blue water channel */}
+                        <line
+                          x1={cityA.x}
+                          y1={cityA.y}
+                          x2={cityB.x}
+                          y2={cityB.y}
+                          stroke="#0284c7"
+                          strokeWidth={7.5}
+                          strokeLinecap="round"
+                        />
+                        {/* Shimmering turquoise current */}
+                        <line
+                          x1={cityA.x}
+                          y1={cityA.y}
+                          x2={cityB.x}
+                          y2={cityB.y}
+                          stroke="#7dd3fc"
+                          strokeWidth={2.2}
+                          strokeDasharray="8 7"
+                          strokeLinecap="round"
+                        />
+                        {/* Midpoint Canal Barge Token */}
+                        <g
+                          transform={`translate(${mid.x}, ${mid.y}) rotate(${angle})`}
+                        >
+                          <path
+                            d="M -11 0 L -6 -5.5 L 6 -5.5 L 11 0 L 6 5.5 L -6 5.5 Z"
+                            fill={palette.fill}
+                            stroke={palette.stroke}
+                            strokeWidth={2}
+                          />
+                          <line
+                            x1={-5}
+                            y1={0}
+                            x2={5}
+                            y2={0}
+                            stroke="#e0f2fe"
+                            strokeWidth={1.3}
+                            strokeLinecap="round"
+                          />
+                        </g>
+                      </>
+                    ) : (
+                      /* Built RAIL Link: Iron Ballast + Crosstie Sleepers + Steel Rail + Player Accent */
+                      <>
+                        {/* Dark gravel ballast bed */}
+                        <line
+                          x1={cityA.x}
+                          y1={cityA.y}
+                          x2={cityB.x}
+                          y2={cityB.y}
+                          stroke="#1c1917"
+                          strokeWidth={13}
+                          strokeLinecap="round"
+                        />
+                        {/* Iron/timber crosstie sleepers */}
+                        <line
+                          x1={cityA.x}
+                          y1={cityA.y}
+                          x2={cityB.x}
+                          y2={cityB.y}
+                          stroke="#78716c"
+                          strokeWidth={10}
+                          strokeDasharray="2.8 5.5"
+                          strokeLinecap="butt"
+                        />
+                        {/* Metallic iron rail sheen */}
+                        <line
+                          x1={cityA.x}
+                          y1={cityA.y}
+                          x2={cityB.x}
+                          y2={cityB.y}
+                          stroke="#d6d3d1"
+                          strokeWidth={5.2}
+                          strokeLinecap="round"
+                        />
+                        {/* Player-colored central rail stripe */}
+                        <line
+                          x1={cityA.x}
+                          y1={cityA.y}
+                          x2={cityB.x}
+                          y2={cityB.y}
+                          stroke={palette.stroke}
+                          strokeWidth={2.8}
+                          strokeLinecap="round"
+                        />
+                        {/* Midpoint Locomotive / Rail Emblem */}
+                        <g
+                          transform={`translate(${mid.x}, ${mid.y}) rotate(${angle})`}
+                        >
+                          <rect
+                            x={-9}
+                            y={-6}
+                            width={18}
+                            height={12}
+                            rx={2.5}
+                            fill={palette.fill}
+                            stroke={palette.stroke}
+                            strokeWidth={2}
+                          />
+                          <circle cx={-4.5} cy={0} r={1.6} fill="#e7e5e4" />
+                          <circle cx={4.5} cy={0} r={1.6} fill="#e7e5e4" />
+                        </g>
+                      </>
+                    )
+                  ) : (
+                    /* Unbuilt Route Edge */
+                    <>
+                      {era === 'RAIL' && isAvailableInEra && !isValidTarget && !isPending && (
+                        <line
+                          x1={cityA.x}
+                          y1={cityA.y}
+                          x2={cityB.x}
+                          y2={cityB.y}
+                          stroke="#57534e"
+                          strokeWidth={6}
+                          strokeDasharray="2 7"
+                          strokeLinecap="butt"
+                          opacity={0.55}
+                        />
+                      )}
+                      <line
+                        x1={cityA.x}
+                        y1={cityA.y}
+                        x2={cityB.x}
+                        y2={cityB.y}
+                        stroke={
                           isPending
                             ? '#facc15'
                             : isValidTarget
                               ? '#10b981'
-                              : '#0c0a09'
+                              : isAvailableInEra
+                                ? era === 'CANAL'
+                                  ? '#0284c7'
+                                  : '#78716c'
+                                : '#292524'
                         }
-                        stroke={
-                          isPending
-                            ? '#fef08a'
-                            : isValidTarget
-                              ? '#6ee7b7'
-                              : palette?.stroke ?? '#57534e'
+                        strokeWidth={
+                          isValidTarget || isPending
+                            ? 6
+                            : isAvailableInEra
+                              ? era === 'CANAL'
+                                ? 4
+                                : 2.8
+                              : 1.5
                         }
-                        strokeWidth={2}
+                        strokeDasharray={
+                          isValidTarget || isPending
+                            ? undefined
+                            : isAvailableInEra
+                              ? era === 'CANAL'
+                                ? '10 5'
+                                : '5 5'
+                              : '2 8'
+                        }
+                        strokeLinecap="round"
+                        opacity={
+                          isValidTarget || isPending
+                            ? 0.98
+                            : isAvailableInEra
+                              ? 0.72
+                              : 0.3
+                        }
                       />
-                    </g>
+                      {(isValidTarget || isPending) && (
+                        <g transform={`translate(${mid.x}, ${mid.y})`}>
+                          <circle
+                            r={7}
+                            fill={isPending ? '#facc15' : '#10b981'}
+                            stroke={isPending ? '#fef08a' : '#a7f3d0'}
+                            strokeWidth={2}
+                          />
+                        </g>
+                      )}
+                    </>
                   )}
                 </g>
               );
@@ -436,6 +718,19 @@ export function BoardMap({
                               onMerchantSpaceClick(city.id, spaceIndex);
                             }
                           }}
+                          onMouseEnter={() => {
+                            if (isClickable) {
+                              onHoverMerchantSpace?.({
+                                merchantId: city.id,
+                                spaceIndex,
+                              });
+                            }
+                          }}
+                          onMouseLeave={() => {
+                            if (isClickable) {
+                              onHoverMerchantSpace?.(null);
+                            }
+                          }}
                           className={isClickable ? 'cursor-pointer' : undefined}
                         >
                           <rect
@@ -467,14 +762,21 @@ export function BoardMap({
                             {formatMerchantBonus(spaceState.bonus)}
                           </text>
                           {spaceState.hasBeer && (
-                            <g transform="translate(17, 31)">
+                            <g transform="translate(15.5, 30)">
                               <rect
-                                width={8}
-                                height={7}
-                                rx={1.5}
+                                width={11}
+                                height={9}
+                                rx={2}
+                                fill="#451a03"
+                                stroke="#fbbf24"
+                                strokeWidth={0.9}
+                              />
+                              <ellipse
+                                cx={5.5}
+                                cy={4.5}
+                                rx={3.1}
+                                ry={3.2}
                                 fill="#fbbf24"
-                                stroke="#0c0a09"
-                                strokeWidth={0.7}
                               />
                             </g>
                           )}
@@ -587,16 +889,29 @@ export function BoardMap({
                             onSlotClick(city.id, slot.index);
                           }
                         }}
+                        onMouseEnter={() => {
+                          if (isValidTarget) {
+                            onHoverSlot?.({
+                              cityId: city.id,
+                              slotIndex: slot.index,
+                            });
+                          }
+                        }}
+                        onMouseLeave={() => {
+                          if (isValidTarget) {
+                            onHoverSlot?.(null);
+                          }
+                        }}
                         className={canClickSlot ? 'cursor-pointer' : undefined}
                       >
                         <rect
                           width={SLOT_WIDTH}
                           height={SLOT_HEIGHT}
-                          rx={4}
+                          rx={4.5}
                           fill={slotFill}
                           stroke={slotStroke}
                           strokeWidth={
-                            isValidTarget || isSellSelected ? 2.2 : 1.4
+                            isValidTarget || isSellSelected ? 2.4 : 1.5
                           }
                           strokeDasharray={
                             placed && !placed.flipped ? '3 1.5' : undefined
@@ -611,8 +926,8 @@ export function BoardMap({
                               y={9.5}
                               textAnchor="middle"
                               fill="#fafaf9"
-                              fontSize={8}
-                              fontWeight={700}
+                              fontSize={8.2}
+                              fontWeight={800}
                             >
                               {INDUSTRY_META[placed.industryType].short}
                               {placed.level}
@@ -620,26 +935,26 @@ export function BoardMap({
                             {placed.flipped ? (
                               <text
                                 x={SLOT_WIDTH / 2}
-                                y={17}
+                                y={19}
                                 textAnchor="middle"
                                 fill="#fde68a"
-                                fontSize={7.5}
-                                fontWeight={700}
+                                fontSize={8}
+                                fontWeight={800}
                               >
                                 ★{TILE_BY_ID[placed.tileDefId]?.vp ?? ''}
                               </text>
                             ) : (
-                              renderCubeIndicators(placed)
+                              renderResourceBadge(placed)
                             )}
                           </>
                         ) : (
                           <text
                             x={SLOT_WIDTH / 2}
-                            y={12.5}
+                            y={14}
                             textAnchor="middle"
                             fill={isValidTarget ? '#a7f3d0' : '#78716c'}
-                            fontSize={7}
-                            fontWeight={600}
+                            fontSize={7.2}
+                            fontWeight={700}
                           >
                             {formatAllowedShort(slot.allowedIndustries)}
                           </text>

@@ -13,6 +13,7 @@ import {
   formatCardTitle,
   getPlayerPalette,
 } from '../uiUtils';
+import type { ActionPreview } from '../actionPreview';
 import type { ActionMode } from './BoardMap';
 
 export interface BuildChoicePrompt {
@@ -38,12 +39,17 @@ interface PlayerDashboardProps {
   pendingSales: SellTarget[];
   selectedSellTileKey: string | null;
   legalActionCountsByType: Record<Exclude<ActionMode, null>, number>;
+  actionPreview: ActionPreview | null;
   onSelectCard: (cardId: string) => void;
+  onHoverCard?: (cardId: string | null) => void;
   onSelectActionMode: (mode: Exclude<ActionMode, null>) => void;
+  onHoverActionMode?: (mode: Exclude<ActionMode, null> | null) => void;
   onConfirmBuildChoice: (industryType: IndustryType) => void;
+  onHoverBuildChoice?: (industryType: IndustryType | null) => void;
   onConfirmSingleRail: () => void;
   onCancelPendingNetwork: () => void;
   onToggleDevelopIndustry: (industryType: IndustryType) => void;
+  onHoverDevelopIndustry?: (industryType: IndustryType | null) => void;
   onConfirmDevelop: () => void;
   onConfirmScout: () => void;
   onConfirmSell: () => void;
@@ -85,12 +91,17 @@ export function PlayerDashboard({
   pendingSales,
   selectedSellTileKey,
   legalActionCountsByType,
+  actionPreview,
   onSelectCard,
+  onHoverCard,
   onSelectActionMode,
+  onHoverActionMode,
   onConfirmBuildChoice,
+  onHoverBuildChoice,
   onConfirmSingleRail,
   onCancelPendingNetwork,
   onToggleDevelopIndustry,
+  onHoverDevelopIndustry,
   onConfirmDevelop,
   onConfirmScout,
   onConfirmSell,
@@ -302,6 +313,10 @@ export function PlayerDashboard({
                 type="button"
                 disabled={disabled}
                 onClick={() => onSelectActionMode(btn.mode)}
+                onMouseEnter={() => {
+                  if (!disabled && selectedCardId) onHoverActionMode?.(btn.mode);
+                }}
+                onMouseLeave={() => onHoverActionMode?.(null)}
                 title={btn.hint}
                 className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition ${
                   isSelected
@@ -340,6 +355,8 @@ export function PlayerDashboard({
                 key={ind}
                 type="button"
                 onClick={() => onConfirmBuildChoice(ind)}
+                onMouseEnter={() => onHoverBuildChoice?.(ind)}
+                onMouseLeave={() => onHoverBuildChoice?.(null)}
                 className="rounded border border-emerald-400/60 bg-emerald-900/70 px-2.5 py-1 font-semibold text-emerald-100 hover:bg-emerald-800"
               >
                 Build {INDUSTRY_META[ind].label}
@@ -431,6 +448,53 @@ export function PlayerDashboard({
             </button>
           </div>
         )}
+
+        {/* Inline Action / Card Resource Consumption Preview */}
+        {actionPreview && (
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-stone-900/95 px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-emerald-200">
+                {actionPreview.title}
+              </span>
+              {actionPreview.notes[0] && (
+                <span className="text-[11px] text-stone-400">
+                  — {actionPreview.notes[0]}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+              <span className="rounded bg-amber-950/70 px-1.5 py-0.5 text-amber-200 ring-1 ring-amber-500/30">
+                £{actionPreview.moneyCost}
+              </span>
+              {actionPreview.moneyGain > 0 && (
+                <span className="rounded bg-emerald-950/70 px-1.5 py-0.5 text-emerald-200 ring-1 ring-emerald-500/30">
+                  +£{actionPreview.moneyGain}
+                </span>
+              )}
+              {actionPreview.coal.total > 0 && (
+                <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-zinc-200">
+                  {actionPreview.coal.total} Coal
+                  {actionPreview.coal.fromMarket > 0
+                    ? ` (£${actionPreview.coal.marketCost} Mkt)`
+                    : ' (Free)'}
+                </span>
+              )}
+              {actionPreview.iron.total > 0 && (
+                <span className="rounded bg-orange-950/80 px-1.5 py-0.5 text-orange-200">
+                  {actionPreview.iron.total} Iron
+                  {actionPreview.iron.fromMarket > 0
+                    ? ` (£${actionPreview.iron.marketCost} Mkt)`
+                    : ' (Free)'}
+                </span>
+              )}
+              {actionPreview.beer.total > 0 && (
+                <span className="rounded bg-amber-950/80 px-1.5 py-0.5 text-amber-200">
+                  {actionPreview.beer.total} Beer
+                </span>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Player Hand & Industry Mat */}
@@ -458,6 +522,10 @@ export function PlayerDashboard({
                   type="button"
                   disabled={!canClick}
                   onClick={() => onSelectCard(card.id)}
+                  onMouseEnter={() => {
+                    if (canClick) onHoverCard?.(card.id);
+                  }}
+                  onMouseLeave={() => onHoverCard?.(null)}
                   className={`flex flex-col items-start justify-between rounded-lg border p-2 text-left transition ${renderCardBadge(
                     card,
                   )} ${
@@ -530,6 +598,12 @@ export function PlayerDashboard({
                   onClick={() => {
                     if (isDevelopMode) onToggleDevelopIndustry(type);
                   }}
+                  onMouseEnter={() => {
+                    if (isDevelopMode && nextTile) {
+                      onHoverDevelopIndustry?.(type);
+                    }
+                  }}
+                  onMouseLeave={() => onHoverDevelopIndustry?.(null)}
                   className={`flex flex-col justify-between rounded-lg border p-2 text-left transition ${
                     meta.badgeClass
                   } ${

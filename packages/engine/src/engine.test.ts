@@ -894,3 +894,418 @@ describe('Heuristic AI bot (chooseBotAction)', () => {
     expect(chosen.type).not.toBe('LOAN');
   });
 });
+
+describe('Rules edge-case verification audit', () => {
+  it('blocks coal from unconnected mines while pulling iron globally without links or merchant connection', () => {
+    let state = createInitialGame(['Alice', 'Bob'], 201);
+    state.players[0].money = 50;
+    state.players[0].hand[0] = makeLocCard('COVENTRY', 'COV_CARD');
+    state.players[0].hand[1] = makeLocCard('BIRMINGHAM', 'BIRM_CARD');
+
+    // Place an unflipped Coal Mine in Cannock (unconnected to Coventry)
+    state.boardTiles[tileKey('CANNOCK', 1)] = {
+      tileDefId: 'COAL_MINE_2',
+      ownerId: 'player_1',
+      industryType: 'COAL_MINE',
+      level: 2,
+      flipped: false,
+      coalRemaining: 3,
+      ironRemaining: 0,
+      beerRemaining: 0,
+      builtEra: 'CANAL',
+    };
+
+    // Manufacturer L1 in Birmingham needs 1 coal -> MUST fail because Cannock is unconnected and no merchant is connected
+    expect(() =>
+      applyAction(state, {
+        type: 'BUILD',
+        playerId: 'player_1',
+        cardId: 'BIRM_CARD',
+        cityId: 'BIRMINGHAM',
+        slotIndex: 1,
+        industryType: 'MANUFACTURER',
+      }),
+    ).toThrow(/Coal unavailable/);
+
+    // Place an unflipped Iron Works in Coalbrookdale (completely unconnected to Birmingham)
+    state.boardTiles[tileKey('COALBROOKDALE', 0)] = {
+      tileDefId: 'IRON_WORKS_1',
+      ownerId: 'player_2',
+      industryType: 'IRON_WORKS',
+      level: 1,
+      flipped: false,
+      coalRemaining: 0,
+      ironRemaining: 1,
+      beerRemaining: 0,
+      builtEra: 'CANAL',
+    };
+
+    // Pottery L1 requires 0 coal and 1 iron -> build in Belper (slot 2) with ZERO links on the map -> pulls Iron globally from Coalbrookdale!
+    state.players[0].hand[0] = makeLocCard('BELPER', 'BELPER_CARD');
+    const afterGlobalIronBuild = applyAction(state, {
+      type: 'BUILD',
+      playerId: 'player_1',
+      cardId: 'BELPER_CARD',
+      cityId: 'BELPER',
+      slotIndex: 2,
+      industryType: 'POTTERY',
+    });
+
+    expect(
+      afterGlobalIronBuild.boardTiles[tileKey('COALBROOKDALE', 0)].ironRemaining,
+    ).toBe(0);
+    expect(
+      afterGlobalIronBuild.boardTiles[tileKey('COALBROOKDALE', 0)].flipped,
+    ).toBe(true);
+
+    // Even with zero Iron Works on the board and zero links to merchants, Iron still pulls globally from Iron Market
+    let stateMarketIron = createInitialGame(['Alice', 'Bob'], 202);
+    stateMarketIron.players[0].money = 50;
+    stateMarketIron.players[0].hand[0] = makeLocCard('BELPER', 'BELPER_MKT');
+    const ironBefore = stateMarketIron.ironMarket.cubesPerSlot.reduce(
+      (s, c) => s + c,
+      0,
+    );
+
+    const afterMarketIron = applyAction(stateMarketIron, {
+      type: 'BUILD',
+      playerId: 'player_1',
+      cardId: 'BELPER_MKT',
+      cityId: 'BELPER',
+      slotIndex: 2,
+      industryType: 'POTTERY',
+    });
+
+    const ironAfter = afterMarketIron.ironMarket.cubesPerSlot.reduce(
+      (s, c) => s + c,
+      0,
+    );
+    expect(ironAfter).toBe(ironBefore - 1);
+  });
+
+  it('supplies beer globally from own breweries without links and requires connected routes for opponent breweries in SELL and Double Rail', () => {
+    // 1) SELL with opponent brewery: rejected when unconnected, succeeds once connected
+    let sellState = createInitialGame(['Alice', 'Bob'], 203);
+    const shrewsburyKey = merchantSpaceKey('SHREWSBURY', 0);
+    sellState.merchantSpaces[shrewsburyKey] = {
+      merchantId: 'SHREWSBURY',
+      spaceIndex: 0,
+      tile: {
+        id: 'MERCHANT_AUDIT',
+        minPlayers: 2,
+        acceptedIndustries: ['COTTON_MILL'],
+      },
+      hasBeer: false,
+      bonus: 'MONEY_5',
+    };
+    sellState.boardTiles[tileKey('COALBROOKDALE', 0)] = {
+      tileDefId: 'COTTON_MILL_1',
+      ownerId: 'player_1',
+      industryType: 'COTTON_MILL',
+      level: 1,
+      flipped: false,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 0,
+      builtEra: 'CANAL',
+    };
+    sellState.builtLinks.CANAL['SHREWSBURY-COALBROOKDALE'] = 'player_1';
+    sellState.boardTiles[tileKey('KIDDERMINSTER', 0)] = {
+      tileDefId: 'BREWERY_1',
+      ownerId: 'player_2',
+      industryType: 'BREWERY',
+      level: 1,
+      flipped: false,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 1,
+      builtEra: 'CANAL',
+    };
+
+    // Unconnected opponent brewery -> fails
+    expect(() =>
+      applyAction(sellState, {
+        type: 'SELL',
+        playerId: 'player_1',
+        cardId: sellState.players[0].hand[0].id,
+        sales: [
+          {
+            cityId: 'COALBROOKDALE',
+            slotIndex: 0,
+            merchantId: 'SHREWSBURY',
+            spaceIndex: 0,
+          },
+        ],
+      }),
+    ).toThrow(/Beer unavailable/);
+
+    // Connect Coalbrookdale -> Kidderminster -> now opponent brewery supplies beer and flips!
+    sellState.builtLinks.CANAL['COALBROOKDALE-KIDDERMINSTER'] = 'player_2';
+    const afterConnectedOppBrewery = applyAction(sellState, {
+      type: 'SELL',
+      playerId: 'player_1',
+      cardId: sellState.players[0].hand[0].id,
+      sales: [
+        {
+          cityId: 'COALBROOKDALE',
+          slotIndex: 0,
+          merchantId: 'SHREWSBURY',
+          spaceIndex: 0,
+        },
+      ],
+    });
+    expect(
+      afterConnectedOppBrewery.boardTiles[tileKey('KIDDERMINSTER', 0)].flipped,
+    ).toBe(true);
+    expect(afterConnectedOppBrewery.players[1].incomeSpaces).toBe(14);
+
+    // 2) Double Rail beer routing: disconnected opponent brewery fails, disconnected own brewery succeeds
+    let railState = createInitialGame(['Alice', 'Bob'], 204);
+    railState.era = 'RAIL';
+    railState.players[0].money = 40;
+    railState.boardTiles[tileKey('BELPER', 1)] = {
+      tileDefId: 'COAL_MINE_2',
+      ownerId: 'player_1',
+      industryType: 'COAL_MINE',
+      level: 2,
+      flipped: false,
+      coalRemaining: 3,
+      ironRemaining: 0,
+      beerRemaining: 0,
+      builtEra: 'RAIL',
+    };
+    // Disconnected opponent brewery in Worcester
+    railState.boardTiles[tileKey('WORCESTER', 1)] = {
+      tileDefId: 'BREWERY_2',
+      ownerId: 'player_2',
+      industryType: 'BREWERY',
+      level: 2,
+      flipped: false,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 2,
+      builtEra: 'RAIL',
+    };
+
+    expect(() =>
+      applyAction(railState, {
+        type: 'NETWORK',
+        playerId: 'player_1',
+        cardId: railState.players[0].hand[0].id,
+        edgeIds: ['BELPER-DERBY', 'DERBY-NOTTINGHAM'],
+      }),
+    ).toThrow(/Beer unavailable/);
+
+    // Add OWN brewery in Worcester (still completely disconnected from Belper/Derby/Nottingham!)
+    railState.boardTiles[tileKey('KIDDERMINSTER_FARM', 0)] = {
+      tileDefId: 'BREWERY_2',
+      ownerId: 'player_1',
+      industryType: 'BREWERY',
+      level: 2,
+      flipped: false,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 2,
+      builtEra: 'RAIL',
+    };
+
+    const afterOwnBreweryRail = applyAction(railState, {
+      type: 'NETWORK',
+      playerId: 'player_1',
+      cardId: railState.players[0].hand[0].id,
+      edgeIds: ['BELPER-DERBY', 'DERBY-NOTTINGHAM'],
+    });
+    expect(
+      afterOwnBreweryRail.boardTiles[tileKey('KIDDERMINSTER_FARM', 0)]
+        .beerRemaining,
+    ).toBe(1);
+    expect(
+      afterOwnBreweryRail.boardTiles[tileKey('WORCESTER', 1)].beerRemaining,
+    ).toBe(2);
+  });
+
+  it('enforces overbuilding own tiles and blocks opponent Coal/Iron overbuild whenever any global board or market cube remains', () => {
+    let state = createInitialGame(['Alice', 'Bob'], 205);
+    state.players[0].money = 80;
+    state.players[0].hand[0] = makeWildLocCard('WL_OVER');
+    state.builtLinks.CANAL['BIRMINGHAM-OXFORD'] = 'player_1';
+
+    // Own Cotton Mill L1 in Birmingham -> player_1 can overbuild with Cotton Mill L2 even in Canal era
+    state.boardTiles[tileKey('BIRMINGHAM', 0)] = {
+      tileDefId: 'COTTON_MILL_1',
+      ownerId: 'player_1',
+      industryType: 'COTTON_MILL',
+      level: 1,
+      flipped: false,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 0,
+      builtEra: 'CANAL',
+    };
+    state.players[0].mat.COTTON_MILL = state.players[0].mat.COTTON_MILL.filter(
+      (t) => t.level >= 2,
+    );
+
+    const afterOwnOverbuild = applyAction(state, {
+      type: 'BUILD',
+      playerId: 'player_1',
+      cardId: 'WL_OVER',
+      cityId: 'BIRMINGHAM',
+      slotIndex: 0,
+      industryType: 'COTTON_MILL',
+    });
+    expect(afterOwnOverbuild.boardTiles[tileKey('BIRMINGHAM', 0)].level).toBe(2);
+
+    // Opponent Iron Works L1 in Coalbrookdale: market is empty, BUT another Iron Works on the board still has 1 iron cube -> MUST reject
+    let ironState = createInitialGame(['Alice', 'Bob'], 206);
+    ironState.players[0].money = 80;
+    ironState.players[0].hand[0] = makeWildLocCard('WL_IRON');
+    ironState.builtLinks.CANAL['SHREWSBURY-COALBROOKDALE'] = 'player_1';
+    ironState.ironMarket.cubesPerSlot = ironState.ironMarket.cubesPerSlot.map(
+      () => 0,
+    );
+    ironState.players[0].mat.IRON_WORKS =
+      ironState.players[0].mat.IRON_WORKS.filter((t) => t.level >= 2);
+
+    ironState.boardTiles[tileKey('COALBROOKDALE', 0)] = {
+      tileDefId: 'IRON_WORKS_1',
+      ownerId: 'player_2',
+      industryType: 'IRON_WORKS',
+      level: 1,
+      flipped: true,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 0,
+      builtEra: 'CANAL',
+    };
+    ironState.boardTiles[tileKey('BIRMINGHAM', 2)] = {
+      tileDefId: 'IRON_WORKS_1',
+      ownerId: 'player_2',
+      industryType: 'IRON_WORKS',
+      level: 1,
+      flipped: false,
+      coalRemaining: 0,
+      ironRemaining: 1,
+      beerRemaining: 0,
+      builtEra: 'CANAL',
+    };
+
+    expect(() =>
+      applyAction(ironState, {
+        type: 'BUILD',
+        playerId: 'player_1',
+        cardId: 'WL_IRON',
+        cityId: 'COALBROOKDALE',
+        slotIndex: 0,
+        industryType: 'IRON_WORKS',
+      }),
+    ).toThrow(/while cubes remain/);
+
+    // Clear that remaining global board iron cube -> now global supply is 0 and opponent Iron Works overbuild succeeds!
+    ironState.boardTiles[tileKey('BIRMINGHAM', 2)].ironRemaining = 0;
+    ironState.boardTiles[tileKey('BIRMINGHAM', 2)].flipped = true;
+
+    const afterOppIronOverbuild = applyAction(ironState, {
+      type: 'BUILD',
+      playerId: 'player_1',
+      cardId: 'WL_IRON',
+      cityId: 'COALBROOKDALE',
+      slotIndex: 0,
+      industryType: 'IRON_WORKS',
+    });
+    expect(
+      afterOppIronOverbuild.boardTiles[tileKey('COALBROOKDALE', 0)].ownerId,
+    ).toBe('player_1');
+    expect(
+      afterOppIronOverbuild.boardTiles[tileKey('COALBROOKDALE', 0)].level,
+    ).toBe(2);
+  });
+
+  it('removes all canals and all Level 1 tiles (flipped & unflipped) on Canal-to-Rail cleanup and records exact EraScoreSummary', () => {
+    let state = createInitialGame(['Alice', 'Bob'], 207);
+    state.drawDeck = [];
+    state.round = 10;
+    state.actionsRemainingThisTurn = 2;
+    state.players[0].hand = [makeLocCard('BIRMINGHAM', 'END_1')];
+    state.players[1].hand = [makeLocCard('COVENTRY', 'END_2')];
+    state.players[0].discard = Array.from({ length: 18 }, (_, i) =>
+      makeLocCard('BIRMINGHAM', `ED1_${i}`),
+    );
+    state.players[1].discard = Array.from({ length: 18 }, (_, i) =>
+      makeLocCard('COVENTRY', `ED2_${i}`),
+    );
+
+    // Flipped L1, Unflipped L1, and L2 tiles
+    state.boardTiles[tileKey('BIRMINGHAM', 0)] = {
+      tileDefId: 'COTTON_MILL_1', // 5 VP, linkVp 1
+      ownerId: 'player_1',
+      industryType: 'COTTON_MILL',
+      level: 1,
+      flipped: true,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 0,
+      builtEra: 'CANAL',
+    };
+    state.boardTiles[tileKey('DERBY', 0)] = {
+      tileDefId: 'BREWERY_1', // unflipped L1 -> should still be removed!
+      ownerId: 'player_1',
+      industryType: 'BREWERY',
+      level: 1,
+      flipped: false,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 1,
+      builtEra: 'CANAL',
+    };
+    state.boardTiles[tileKey('WORCESTER', 0)] = {
+      tileDefId: 'COTTON_MILL_2', // 5 VP, linkVp 2 -> survives!
+      ownerId: 'player_2',
+      industryType: 'COTTON_MILL',
+      level: 2,
+      flipped: true,
+      coalRemaining: 0,
+      ironRemaining: 0,
+      beerRemaining: 0,
+      builtEra: 'CANAL',
+    };
+
+    state.builtLinks.CANAL['BIRMINGHAM-OXFORD'] = 'player_1';
+    state.builtLinks.CANAL['WORCESTER-GLOUCESTER'] = 'player_2';
+
+    state = applyAction(state, {
+      type: 'PASS',
+      playerId: 'player_1',
+      cardId: 'END_1',
+    });
+    state = applyAction(state, {
+      type: 'PASS',
+      playerId: 'player_2',
+      cardId: 'END_2',
+    });
+
+    expect(state.era).toBe('RAIL');
+    // Both flipped & unflipped L1 tiles removed; L2 preserved
+    expect(state.boardTiles[tileKey('BIRMINGHAM', 0)]).toBeUndefined();
+    expect(state.boardTiles[tileKey('DERBY', 0)]).toBeUndefined();
+    expect(state.boardTiles[tileKey('WORCESTER', 0)]).toBeDefined();
+    // All canals removed
+    expect(Object.keys(state.builtLinks.CANAL)).toHaveLength(0);
+
+    // Era summary captured accurately and exposed in sanitized public state
+    expect(state.eraSummaries).toHaveLength(1);
+    const canalSummary = state.eraSummaries[0];
+    expect(canalSummary.era).toBe('CANAL');
+    expect(canalSummary.removedLevel1TilesCount).toBe(2);
+    expect(canalSummary.removedLinksCount).toBe(2);
+
+    const p1Score = canalSummary.players.find((p) => p.playerId === 'player_1')!;
+    expect(p1Score.industryVp).toBe(5);
+    expect(p1Score.linkVp).toBe(3); // Birmingham (1) + Oxford (2)
+    expect(p1Score.totalEraVp).toBe(8);
+    expect(p1Score.vpAfter).toBe(8);
+
+    const pub = sanitizeStateForPlayer(state, 'player_1');
+    expect(pub.eraSummaries).toEqual(state.eraSummaries);
+  });
+});

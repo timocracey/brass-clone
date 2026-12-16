@@ -183,6 +183,27 @@ export interface BuiltLinks {
   RAIL: Record<string, string>;
 }
 
+export interface PlayerEraScoreBreakdown {
+  playerId: string;
+  playerName: string;
+  vpBefore: number;
+  linkVp: number;
+  linksScoredCount: number;
+  industryVp: number;
+  flippedTilesCount: number;
+  totalEraVp: number;
+  vpAfter: number;
+  incomeLevel: number;
+  money: number;
+}
+
+export interface EraScoreSummary {
+  era: Era;
+  players: PlayerEraScoreBreakdown[];
+  removedLevel1TilesCount: number;
+  removedLinksCount: number;
+}
+
 export interface GameState {
   seed: number;
   era: Era;
@@ -203,6 +224,7 @@ export interface GameState {
   builtLinks: BuiltLinks;
   coalMarket: MarketTrack;
   ironMarket: MarketTrack;
+  eraSummaries: EraScoreSummary[];
   winners: string[];
 }
 
@@ -295,5 +317,6 @@ export interface PublicGameState {
   builtLinks: BuiltLinks;
   coalMarket: MarketTrack;
   ironMarket: MarketTrack;
+  eraSummaries: EraScoreSummary[];
   winners: string[];
 }

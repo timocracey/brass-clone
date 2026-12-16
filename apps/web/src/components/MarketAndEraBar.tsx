@@ -18,6 +18,7 @@ interface MarketAndEraBarProps {
   onChangeGameMode: (mode: GameMode) => void;
   onNewGame: () => void;
   onLeaveRoom?: () => void;
+  onOpenScoreboard?: () => void;
 }
 
 function getBuyPrice(track: MarketTrack): number {
@@ -129,6 +130,7 @@ export function MarketAndEraBar({
   onChangeGameMode,
   onNewGame,
   onLeaveRoom,
+  onOpenScoreboard,
 }: MarketAndEraBarProps) {
   const allPlayers = publicState
     ? [publicState.viewer, ...publicState.opponents]
@@ -328,6 +330,20 @@ export function MarketAndEraBar({
               Bot thinking…
             </span>
           )}
+
+          {publicState &&
+            publicState.eraSummaries.length > 0 &&
+            onOpenScoreboard && (
+              <button
+                type="button"
+                onClick={onOpenScoreboard}
+                className="rounded-lg border border-amber-500/50 bg-amber-950/40 px-3 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-900/50"
+              >
+                {publicState.phase === 'GAME_OVER'
+                  ? 'Final Scoreboard'
+                  : 'Canal Summary'}
+              </button>
+            )}
 
           {gameMode === 'MULTIPLAYER' ? (
             mpRoom && onLeaveRoom ? (

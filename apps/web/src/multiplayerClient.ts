@@ -272,6 +272,7 @@ export function publicStateToLegalActionState(
     builtLinks: publicState.builtLinks,
     coalMarket: publicState.coalMarket,
     ironMarket: publicState.ironMarket,
+    eraSummaries: publicState.eraSummaries ?? [],
     winners: publicState.winners,
   };
 }

@@ -36,6 +36,7 @@ import type {
   BeerSource,
   Card,
   CityId,
+  EraScoreSummary,
   GameAction,
   GameState,
   IndustryTileDef,
@@ -43,6 +44,7 @@ import type {
   MerchantBonus,
   MerchantSpaceState,
   PlacedIndustryTile,
+  PlayerEraScoreBreakdown,
   PlayerState,
   PublicGameState,
   SellTarget,
@@ -171,6 +173,7 @@ export function createInitialGame(
     },
     coalMarket: createInitialCoalMarket(),
     ironMarket: createInitialIronMarket(),
+    eraSummaries: [],
     winners: [],
   };
 }
@@ -939,9 +942,16 @@ function discardPlayedCard(
 }
 
 function scoreEndOfEra(state: GameState): GameState {
-  const vpGain: Record<string, number> = {};
+  const linkVpByPlayer: Record<string, number> = {};
+  const linksCountByPlayer: Record<string, number> = {};
+  const industryVpByPlayer: Record<string, number> = {};
+  const tilesCountByPlayer: Record<string, number> = {};
+
   for (const p of state.players) {
-    vpGain[p.id] = 0;
+    linkVpByPlayer[p.id] = 0;
+    linksCountByPlayer[p.id] = 0;
+    industryVpByPlayer[p.id] = 0;
+    tilesCountByPlayer[p.id] = 0;
   }
 
   // City link VP sums from flipped industry tiles and active merchant locations
@@ -950,7 +960,8 @@ function scoreEndOfEra(state: GameState): GameState {
   for (const [key, tile] of Object.entries(state.boardTiles)) {
     if (!tile.flipped) continue;
     const def = TILE_BY_ID[tile.tileDefId];
-    vpGain[tile.ownerId] += def.vp;
+    industryVpByPlayer[tile.ownerId] += def.vp;
+    tilesCountByPlayer[tile.ownerId] += 1;
 
     const { cityId } = parseTileKey(key);
     cityLinkValue[cityId] = (cityLinkValue[cityId] ?? 0) + def.linkVp;
@@ -968,15 +979,50 @@ function scoreEndOfEra(state: GameState): GameState {
     if (!edge) continue;
     const score =
       (cityLinkValue[edge.cityA] ?? 0) + (cityLinkValue[edge.cityB] ?? 0);
-    vpGain[ownerId] += score;
+    linkVpByPlayer[ownerId] += score;
+    linksCountByPlayer[ownerId] += 1;
   }
+
+  const removedLevel1TilesCount =
+    state.era === 'CANAL'
+      ? Object.values(state.boardTiles).filter((t) => t.level === 1).length
+      : 0;
+  const removedLinksCount =
+    state.era === 'CANAL' ? Object.keys(eraLinks).length : 0;
+
+  const breakdownPlayers: PlayerEraScoreBreakdown[] = state.players.map((p) => {
+    const linkVp = linkVpByPlayer[p.id];
+    const industryVp = industryVpByPlayer[p.id];
+    const totalEraVp = linkVp + industryVp;
+    return {
+      playerId: p.id,
+      playerName: p.name,
+      vpBefore: p.vp,
+      linkVp,
+      linksScoredCount: linksCountByPlayer[p.id],
+      industryVp,
+      flippedTilesCount: tilesCountByPlayer[p.id],
+      totalEraVp,
+      vpAfter: p.vp + totalEraVp,
+      incomeLevel: getIncomeLevelFromSpaces(p.incomeSpaces),
+      money: p.money,
+    };
+  });
+
+  const summary: EraScoreSummary = {
+    era: state.era,
+    players: breakdownPlayers,
+    removedLevel1TilesCount,
+    removedLinksCount,
+  };
 
   return {
     ...state,
     players: state.players.map((p) => ({
       ...p,
-      vp: p.vp + vpGain[p.id],
+      vp: p.vp + linkVpByPlayer[p.id] + industryVpByPlayer[p.id],
     })),
+    eraSummaries: [...(state.eraSummaries ?? []), summary],
   };
 }
 
@@ -1524,6 +1570,7 @@ export function sanitizeStateForPlayer(
     builtLinks: state.builtLinks,
     coalMarket: state.coalMarket,
     ironMarket: state.ironMarket,
+    eraSummaries: state.eraSummaries ?? [],
     winners: state.winners,
   };
 }
